@@ -1,8 +1,8 @@
 // Finanzas al Korte — service worker. Cambiar VERSION en cada publicación (también en ajustes.js).
-const VERSION = 'finanzas-al-korte-v2';
+const VERSION = 'finanzas-al-korte-v3';
 
 const ARCHIVOS = [
-  './', './index.html', './manifest.webmanifest', './config.js', './css/base.css', './css/pantallas.css',
+  './', './index.html', './manifest.webmanifest', './config.js', './css/base.css', './css/pantallas.css', './css/intro.css',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/logo.webp',
   './icons/bancos/addi.png', './icons/bancos/ban100.png', './icons/bancos/bancamia.png', './icons/bancos/banco-agrario.png', './icons/bancos/banco-av-villas.png',
   './icons/bancos/banco-caja-social.png', './icons/bancos/banco-contactar.png', './icons/bancos/banco-coopcentral.png', './icons/bancos/banco-de-bogota.png', './icons/bancos/banco-de-occidente.png',
@@ -15,18 +15,18 @@ const ARCHIVOS = [
   './icons/bancos/mercado-pago.png', './icons/bancos/mibanco.png', './icons/bancos/movii.png', './icons/bancos/nequi.png', './icons/bancos/nu.png',
   './icons/bancos/pibank.png', './icons/bancos/plata.png', './icons/bancos/rappipay.png', './icons/bancos/revolut.png', './icons/bancos/tuya.png',
   './icons/bancos/uala.png',
-  './js/app.js',
+  './js/app.js', './js/intro.js',
   './js/core/anotar.js', './js/core/bancos.js', './js/core/capital.js', './js/core/cierre.js', './js/core/clientes.js', './js/core/deudas.js',
   './js/core/dinero.js', './js/core/explicaciones.js', './js/core/fechas.js', './js/core/festivos.js', './js/core/ics.js', './js/core/inventario.js',
-  './js/core/mensajes.js', './js/core/movimientos.js', './js/core/nota.js', './js/core/perfil.js', './js/core/prestamos.js', './js/core/promesa.js',
+  './js/core/mensajes.js', './js/core/movimientos.js', './js/core/nota.js', './js/core/pasos.js', './js/core/perfil.js', './js/core/prestamos.js', './js/core/promesa.js', './js/core/recibo.js',
   './js/core/tarjetas.js', './js/core/tasa.js',
   './js/data/auth.js', './js/data/db.js', './js/data/drive.js', './js/data/esquema.js', './js/data/store.js', './js/data/sync.js',
   './js/data/union.js',
   './js/modulos/compraventa.js', './js/modulos/personal.js', './js/modulos/prestamos.js', './js/modulos/registro.js',
-  './js/screens/ajustes.js', './js/screens/cierre.js', './js/screens/clientes.js', './js/screens/copia.js', './js/screens/cuentas.js', './js/screens/entrada.js',
-  './js/screens/guia.js', './js/screens/importar.js', './js/screens/inicio.js', './js/screens/inventario.js', './js/screens/movimientos.js', './js/screens/prestamo-acciones.js',
+  './js/screens/ajustes.js', './js/screens/cierre.js', './js/screens/clientes.js', './js/screens/copia.js', './js/screens/cuentas.js', './js/screens/entrada.js', './js/screens/enviar.js', './js/screens/fotos.js',
+  './js/screens/guia.js', './js/screens/importar.js', './js/screens/inicio.js', './js/screens/inventario.js', './js/screens/movimientos.js', './js/screens/pasos.js', './js/screens/prestamo-acciones.js',
   './js/screens/prestamo-form.js', './js/screens/prestamos.js', './js/screens/registrar.js',
-  './js/ui/ayuda.js', './js/ui/descargar.js', './js/ui/router.js', './js/ui/saldo.js', './js/ui/ui.js',
+  './js/ui/ayuda.js', './js/ui/descargar.js', './js/ui/recibo.js', './js/ui/router.js', './js/ui/saldo.js', './js/ui/ui.js',
 ];
 
 self.addEventListener('install', (ev) => {

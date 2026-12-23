@@ -15,6 +15,7 @@ import { abrirCierre } from './cierre.js';
 import { guardarCopia, diasSinGuardar } from './copia.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { abrirAbono, noPago } from './prestamo-acciones.js';
+import { avisoPasos } from './pasos.js';
 
 const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let busqueda = '';
@@ -167,6 +168,7 @@ registrarPantalla('inicio', {
       montar(cont, html`<div class="pila bi-inicio">
         <div class="pila bi-lado">
           ${avisoCopia()}
+          ${avisoPasos()}
           ${tarjetaCapital(d, h)}
           ${n ? html`<p class="bi-frase">${fraseDelDia(d, filas.map((f) => f.cobro), h)}</p>` : ''}
         </div>

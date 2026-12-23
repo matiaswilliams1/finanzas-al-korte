@@ -15,7 +15,9 @@ import {
   juntarLineas, validarCarrito, crearVentaCarrito, planBorrarVenta, planDevolucion, planReembolso, porDevolver,
 } from '../core/inventario.js';
 import { negocioQueVende } from '../core/cierre.js';
-import { enlaceWhatsAppLibre } from '../core/clientes.js';
+import { fotoDe } from '../core/recibo.js';
+import { abrirEnviar } from './enviar.js';
+import { guardarFotoProducto } from './fotos.js';
 import { avisoCompra } from '../core/mensajes.js';
 import { pintar, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta, pausa } from './cuentas.js';
 import { abrirFormCliente } from './clientes.js';
@@ -62,35 +64,6 @@ export function conectarNuevoCliente(form, nombre = 'clienteId') {
     sel.value = c.id;
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   });
-}
-
-async function comprimirImagen(archivo, max = 1280) {
-  let fuente = null; let ancho = 0; let alto = 0; let liberar = () => {};
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const b = await createImageBitmap(archivo, { imageOrientation: 'from-image' });
-      fuente = b; ancho = b.width; alto = b.height; liberar = () => b.close?.();
-    } catch { fuente = null; }
-  }
-  if (!fuente) {
-    const url = URL.createObjectURL(archivo);
-    const img = new Image();
-    await new Promise((ok, mal) => { img.onload = ok; img.onerror = mal; img.src = url; });
-    fuente = img; ancho = img.naturalWidth; alto = img.naturalHeight; liberar = () => URL.revokeObjectURL(url);
-  }
-  const factor = Math.min(1, max / Math.max(ancho, alto));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(ancho * factor));
-  canvas.height = Math.max(1, Math.round(alto * factor));
-  canvas.getContext('2d').drawImage(fuente, 0, 0, canvas.width, canvas.height);
-  liberar();
-  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
-  if (!blob) throw new Error('No se pudo comprimir');
-  return blob;
-}
-
-function fotoDe(d, productoId) {
-  return d.fotos.filter((f) => f.productoId === productoId).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0] || null;
 }
 
 function cargarFotos(raiz) {
@@ -206,7 +179,7 @@ function renderProducto(cont, { id } = {}) {
         ${foto ? html`<img data-foto="${foto.id}" alt="Foto de ${p.nombre}">` : ''}
         <label class="btn btn--secundario btn--chico ng-foto__boton ng-subir">
           ${foto ? 'Cambiar foto' : 'Agregar foto'}
-          <input type="file" accept="image/*" capture="environment" data-subir aria-label="Agregar foto del producto">
+          <input type="file" accept="image/*" data-subir aria-label="Agregar foto del producto">
         </label>
       </div>
       <div class="tarjeta pila">
@@ -289,10 +262,7 @@ function renderProducto(cont, { id } = {}) {
     if (!archivo) return;
     try {
       toast('Guardando foto…');
-      const blob = await comprimirImagen(archivo);
-      const previas = store.datos().fotos.filter((f) => f.productoId === id);
-      await store.guardarFoto(blob, { productoId: id, tipo: 'producto' });
-      for (const f of previas) await store.borrar('fotos', f.id);
+      await guardarFotoProducto(id, archivo);
       toast('Foto guardada', { tipo: 'ok' });
     } catch { toast('No se pudo guardar la foto', { tipo: 'error' }); }
     inp.value = '';
@@ -729,8 +699,9 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
       if (m === 'contado') texto = ganancia >= 0 && !sinCosto ? `¡Venta anotada! Ganaste ${formatoPesos(ganancia)}` : `¡Venta anotada! ${formatoPesos(valor)}`;
       else if (m === 'fiado') texto = '¡Venta anotada! Quedó en tu cartera';
       else texto = '¡Venta a cuotas anotada! Quedó en tu cartera';
-      const aviso = avisoCompra(store.datos(), venta ? { prestamoId: venta.prestamo.id } : { movIds: hecho.ids }, hoy());
-      const enlace = { texto: venta ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', url: enlaceWhatsAppLibre(store.obtener('clientes', clienteId)?.telefono, aviso) };
+      const ref = venta ? { prestamoId: venta.prestamo.id } : { movIds: hecho.ids };
+      const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
+      const enlace = { texto: venta ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
       avisoConDeshacer(texto, async () => { await hecho.deshacer(); await marcar(false); }, 'ok', enlace);
       cerrar(hecho.ids[0]);
     });
@@ -764,7 +735,7 @@ async function abrirEditarVenta(id) {
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: editado.nota || '' })}
         </div></details>
         ${boton('Guardar cambios', { tipo: 'submit', bloque: true })}
-        <a class="btn btn--secundario btn--bloque" href="${enlaceWhatsAppLibre(store.obtener('clientes', editado.clienteId)?.telefono, avisoCompra(d, { movIds: grupoDeVenta(editado).map((x) => x.id) }, hoy()))}" target="_blank" rel="noopener">Enviar recibo por WhatsApp</a>
+        ${boton('Enviar recibo por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-recibo': '1' } })}
         ${puedeDevolver(editado) ? boton('Devolvió una parte', { variante: 'secundario', bloque: true, attrs: { 'data-devolvio': '1' } }) : ''}
         ${boton('Borrar venta', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-eliminar': '1' } })}
       </form>`,
@@ -795,6 +766,11 @@ async function abrirEditarVenta(id) {
     form.addEventListener('change', alCambiar);
     conectarNuevoCliente(form);
 
+    $('[data-recibo]', form).addEventListener('click', async () => {
+      const ref = { movIds: grupoDeVenta(editado).map((x) => x.id) };
+      const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
+      cerrar(null); await pausa(); abrirEnviar(editado.clienteId || null, mensajes);
+    });
     $('[data-devolvio]', form)?.addEventListener('click', async () => { cerrar(null); await pausa(); abrirDevolucion(id); });
     $('[data-eliminar]', form).addEventListener('click', async () => {
       if (!(await confirmar({ titulo: 'Borrar venta', mensaje: `¿Borrar esta venta de ${formatoPesos(editado.valor)}? Las unidades vuelven al inventario y la plata sale de la cuenta.`, aceptar: 'Borrar', peligro: true }))) return;

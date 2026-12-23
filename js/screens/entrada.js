@@ -10,6 +10,10 @@ function entrarYArrancar(modo) {
   recargar();
 }
 
+export const comoInstalar = () => (window.innerWidth >= 1000
+  ? 'Para instalarla en este computador: en Chrome o Edge, toca el ícono de instalar, al final de la barra de la dirección.'
+  : 'En iPhone, toca Compartir y luego «Agregar a pantalla de inicio». En Android, abre el menú del navegador y toca «Instalar app».');
+
 registrarPantalla('entrada', {
   titulo: 'Entrar',
   vivo: false,
@@ -20,7 +24,7 @@ registrarPantalla('entrada', {
     montar(cont, html`
       <div class="entrada">
         <div class="pila centro">
-          <img class="logo-grande" src="./icons/logo.webp" alt="Korte, productos de barbería" width="1003" height="389">
+          <img class="logo-grande" src="./icons/logo.webp" alt="Korte" width="999" height="353">
           <h1>Finanzas al Korte</h1>
           <p class="texto-2">Lo que tienes, lo que te deben y lo que vendes</p>
         </div>
@@ -32,9 +36,7 @@ registrarPantalla('entrada', {
           <p class="campo__ayuda centro">Todo queda solo en este aparato. Después puedes pasarlo a Google.</p>
         </div>
 
-        ${instalada ? '' : html`<p class="texto-3 pequeno centro">${window.innerWidth >= 1000
-          ? 'Para instalarla en este computador: en Chrome o Edge, toca el ícono de instalar, al final de la barra de la dirección.'
-          : 'Instálala antes de empezar. En iPhone, toca Compartir y luego «Agregar a pantalla de inicio». En Android, abre el menú del navegador y toca «Instalar app».'}</p>`}
+        ${instalada ? '' : html`<p class="texto-3 pequeno centro">${window.innerWidth >= 1000 ? '' : 'Instálala antes de empezar. '}${comoInstalar()}</p>`}
       </div>`);
 
     return delegar(cont, 'click', '[data-accion]', async (ev, el) => {

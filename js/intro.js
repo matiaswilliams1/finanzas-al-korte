@@ -1,0 +1,44 @@
+// Animación de entrada (los movimientos están en css/intro.css). Sale al abrir la app; no cuando se recarga (al entrar o al
+// actualizar) ni al volver a ella, ni si el aparato pide menos movimiento. Un toque la termina.
+(() => {
+  const raiz = document.documentElement;
+  if (performance.getEntriesByType('navigation')[0]?.type !== 'navigate' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  raiz.classList.add('con-intro');
+
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const hasta = async (busca, ms) => { // mira cada 50 ms; si se acaba el tiempo, sigue con lo que haya
+    for (const fin = Date.now() + ms; ;) { const x = busca(); if (x || Date.now() > fin) return x; await espera(50); }
+  };
+  const terminen = (animaciones) => Promise.all(animaciones.map((a) => a.finished));
+  let destino = null;
+
+  async function mostrar() {
+    const logo = new Image(); logo.src = './icons/logo.webp';
+    await Promise.race([logo.decode(), espera(3000).then(() => { throw new Error('el logo no cargó'); })]);
+    raiz.classList.add('intro-ya');
+    const intro = await hasta(() => document.querySelector('.intro'), 3000);
+    const partes = intro.getAnimations({ subtree: true });
+    for (const toque of ['pointerdown', 'keydown']) addEventListener(toque, () => partes.forEach((a) => a.finish()), { once: true });
+    await terminen(partes);
+
+    // El logo espera quieto a que la app tenga qué mostrar; después viaja a su sitio y el negro sube hasta ser la barra de arriba.
+    await hasta(() => document.querySelector('#vista > .pantalla > *'), 6000);
+    raiz.classList.add('intro-sale');
+    const marca = intro.querySelector('.intro__logo'), fondo = intro.querySelector('.intro__fondo');
+    destino = [...document.querySelectorAll('.logo-grande, #logo img')].find((x) => x.getClientRects().length);
+    const barra = document.getElementById('barra').getBoundingClientRect(), a = marca.getBoundingClientRect(), b = destino?.getBoundingClientRect();
+    if (destino) destino.style.visibility = 'hidden';
+    const como = { duration: 640, easing: 'cubic-bezier(.6, 0, .15, 1)', fill: 'forwards' };
+    await terminen([
+      marca.animate(b ? { transform: ['none', `translate(${b.left - a.left}px, ${b.top - a.top}px) scale(${b.width / a.width})`] } : { opacity: [1, 0] }, como),
+      fondo.animate({ transform: ['none', barra.height ? `translateY(${barra.bottom - fondo.getBoundingClientRect().bottom}px)` : 'none'] }, como),
+      fondo.animate({ opacity: [1, 1, 0], offset: [0, barra.height ? .8 : .45, 1] }, { ...como, easing: 'linear' }),
+    ]);
+  }
+
+  mostrar().catch((e) => console.error('Animación de entrada:', e?.message)).finally(() => {
+    if (destino) destino.style.visibility = '';
+    raiz.classList.remove('con-intro', 'intro-ya', 'intro-sale');
+    document.querySelector('.intro')?.remove();
+  });
+})();

@@ -4,7 +4,7 @@ import { nombreSaludo, loQueDebe, quienMeDebe, textoCobroPersona, textoAbono, te
 import { formatoPesos } from './dinero.js';
 import { formatoCorto } from './fechas.js';
 
-const PLURAL = { diaria: 'diarias', semanal: 'semanales', quincenal: 'quincenales', mensual: 'mensuales' };
+export const PLURAL = { diaria: 'diarias', semanal: 'semanales', quincenal: 'quincenales', mensual: 'mensuales' };
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
 const porFecha = (campo) => (a, b) => String(a[campo]).localeCompare(String(b[campo])) || String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
 
@@ -53,7 +53,7 @@ const vendido = (datos, movs) => movs.map((m) => ({
 }));
 const renglones = (cosas) => cosas.map((x) => `\n• ${x.nombre}: ${formatoPesos(x.valor)}`).join('');
 const seguido = (cosas) => cosas.map((x) => x.nombre).join(', ').replace(/, ([^,]*)$/, ' y $1');
-const movsDeVenta = (datos, p) => vivos(datos.movInventario).filter((m) => m.tipo === 'venta' && (m.prestamoId === p.id || m.id === p.ventaId));
+export const movsDeVenta = (datos, p) => vivos(datos.movInventario).filter((m) => m.tipo === 'venta' && (m.prestamoId === p.id || m.id === p.ventaId));
 
 /** Venta pagada: `movIds`, y confirma la plata recibida. Venta que quedó debiendo: `prestamoId`. Un lote sale por renglones. */
 export function avisoCompra(datos, { movIds = [], prestamoId = null }, hoy) {
@@ -98,30 +98,32 @@ export function avisoTermino(datos, clienteId, { pago = null } = {}) {
   return `${hola}, ${recibimos(datos, pago, u)}${cosas.length ? ` por ${seguido(cosas)}` : ''}. ¡${fin}`;
 }
 
-/** Los mensajes que hoy tiene sentido mandarle: [{ clave, titulo, texto }]. */
+/** Los mensajes que hoy tiene sentido mandarle: [{ clave, titulo, texto, ref }]. `ref` = de qué es la imagen que lo acompaña (core/recibo.js). */
 export function mensajesDelCliente(datos, clienteId, hoy) {
   const out = [];
-  const agregar = (clave, titulo, texto) => out.push({ clave, titulo, texto });
+  const agregar = (clave, titulo, texto, ref) => out.push({ clave, titulo, texto, ref });
   const persona = quienMeDebe(datos, hoy).personas.find((x) => x.clienteId === clienteId);
   const { total } = loQueDebe(datos, clienteId, hoy);
   const suyos = vivos(datos.prestamos).filter((p) => p.clienteId === clienteId)
     .map((p) => ({ p, est: estadoPrestamo(p, datos.pagos || [], hoy) }));
   const abonos = vivos(datos.pagos).filter((g) => g.tipo === 'pago');
+  const ultimoAbono = (ids) => abonos.filter((x) => ids.has(x.prestamoId)).sort(porFecha('fecha')).pop();
 
-  if (persona) agregar('cobro', 'Cobrarle', textoCobroPersona(persona, hoy));
+  if (persona) agregar('cobro', 'Cobrarle', textoCobroPersona(persona, hoy), { clienteId, titulo: 'Recordatorio de pago' });
   // Con una deuda dada por perdida no se le dice «ya no debes nada».
   if (!persona && !total && !suyos.some((x) => x.est.estado === 'perdida')
     && suyos.some((x) => x.est.estado === 'pagado' && abonos.some((g) => g.prestamoId === x.p.id))) {
-    agregar('termino', 'Avisarle que terminó de pagar', avisoTermino(datos, clienteId));
+    agregar('termino', 'Terminó de pagar', avisoTermino(datos, clienteId), { pago: ultimoAbono(new Set(suyos.map((x) => x.p.id))), titulo: 'Deuda pagada' });
   }
   if (persona) {
     const vigentes = new Set(suyos.filter((x) => x.est.estado !== 'renovado' && x.est.estado !== 'perdida').map((x) => x.p.id));
-    const g = abonos.filter((x) => vigentes.has(x.prestamoId)).sort(porFecha('fecha')).pop();
-    if (g) agregar('abono', 'Confirmarle su abono', avisoAbono(datos, g, hoy));
+    const g = ultimoAbono(vigentes);
+    if (g) agregar('abono', 'Su abono', avisoAbono(datos, g, hoy), { pago: g });
   }
-  const prestamo = suyos.filter((x) => !x.est.cerrado && x.est.saldo > 0 && !x.p.fiado && x.p.origen !== 'venta')
+  // Lo que ya debía antes de usar la app no se le confirma como un préstamo nuevo.
+  const prestamo = suyos.filter((x) => !x.est.cerrado && x.est.saldo > 0 && !x.p.fiado && x.p.origen !== 'venta' && !x.p.importado)
     .map((x) => x.p).sort(porFecha('fechaInicio')).pop();
-  if (prestamo) agregar('prestamo', 'Avisarle del préstamo', avisoPrestamo(datos, prestamo.id, hoy));
+  if (prestamo) agregar('prestamo', 'Su préstamo', avisoPrestamo(datos, prestamo.id, hoy), { prestamoId: prestamo.id });
   // Las ventas dadas por perdidas no se agradecen.
   const validas = new Set(suyos.filter((x) => x.est.estado !== 'perdida').map((x) => x.p.id));
   const venta = vivos(datos.movInventario)
@@ -130,8 +132,8 @@ export function mensajesDelCliente(datos, clienteId, hoy) {
   if (venta) {
     const ref = venta.prestamoId ? { prestamoId: venta.prestamoId }
       : { movIds: vivos(datos.movInventario).filter((m) => (venta.grupoVenta ? m.grupoVenta === venta.grupoVenta : m.id === venta.id)).map((m) => m.id) };
-    agregar('compra', ref.movIds ? 'Confirmarle el pago de la compra' : 'Agradecerle la compra', avisoCompra(datos, ref, hoy));
+    agregar('compra', 'Su compra', avisoCompra(datos, ref, hoy), ref);
   }
-  agregar('cuenta', 'Estado de cuenta', textoEstadoCuenta(datos, clienteId, hoy));
+  agregar('cuenta', 'Estado de cuenta', textoEstadoCuenta(datos, clienteId, hoy), { clienteId });
   return out;
 }

@@ -10,7 +10,7 @@ import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { guardarCopia } from './copia.js';
 
-const VERSION_APP = '2'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '3'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
@@ -118,6 +118,7 @@ registrarPantalla('ajustes', {
     const d = store.datos(), aj = store.ajustes();
     const interruptor = (clave, titulo, ayuda, activo) => html`<label class="rc-letra"><span><span class="negrita">${titulo}</span><span class="campo__ayuda">${ayuda}</span></span><input type="checkbox" role="switch" data-ajuste="${clave}" aria-label="${titulo}"${activo ? ' checked' : ''}></label>`;
     montar(cont, html`<div class="pila pila--grande">
+      <div class="lista">${fila({ titulo: 'Primeros pasos', subtitulo: 'Lo que falta por llenar y cómo se usa', ruta: 'pasos' })}</div>
       <section class="pila pila--chica">
         <h2 class="seccion-titulo">Mi cuenta</h2>
         <div class="tarjeta pila">
@@ -153,6 +154,7 @@ registrarPantalla('ajustes', {
         </div>
         ${boton('Guardar una copia', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'copia' } })}
         ${boton('Recuperar una copia', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'recuperar' } })}
+        <p class="texto-3 pequeno">La copia no incluye las fotos.</p>
         <input type="file" accept=".json,application/json" data-ajuste="archivo" aria-label="Archivo de la copia" hidden>
         ${boton('Borrar todo y empezar de cero', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-accion': 'borrar' } })}
       </section>

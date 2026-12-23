@@ -1,0 +1,67 @@
+/* Animación de entrada: la navaja de la K se abre, frena en seco y su tajo de luz descubre el logo.
+   js/intro.js decide cuándo sale y al final la lleva a su sitio en la app. Todas las piezas son el mismo logo.webp recortado: al terminar queda idéntico.
+   Solo cambian posición, giro y transparencia: así no se traba mientras la app carga. */
+.intro { display: none; }
+.con-intro .intro { display: grid; place-items: center; position: fixed; inset: 0; z-index: 200; overflow: hidden; touch-action: none; }
+.con-intro:not(.intro-sale), .con-intro:not(.intro-sale) body { height: 100dvh; overflow: hidden; } /* sin nada que rodar, el celular no asoma su barra de desplazamiento */
+.intro__fondo { position: absolute; inset: 0; background: var(--negro); }
+.intro__logo { --giro: 13.88% 69.3%; position: relative; width: min(86vw, 600px, 104vh); aspect-ratio: 999 / 353; transform-origin: 0 0; animation: intro-temblor .24s 1.06s both; }
+@keyframes intro-temblor { 25% { transform: translate(-3px, 3px); } 55% { transform: translate(3px, -2px); } 80% { transform: translate(-1px, 1px); } }
+.intro__logo * { position: absolute; inset: 0; }
+.intro__logo img { width: 100%; height: 100%; }
+
+/* Hasta 1,08 s se ve de cerca la navaja; con el tajo se aleja hasta que cabe todo el nombre. */
+.intro__camara { transform-origin: var(--giro); animation: intro-camara 1.8s both; }
+@keyframes intro-camara {
+  0% { transform: translate(45%, -52%) scale(2.15); animation-timing-function: linear; }
+  36% { transform: translate(44%, -48%) scale(2); animation-timing-function: cubic-bezier(.5, 0, .4, 1); }
+  58% { transform: translate(27.5%, -13%) scale(1.95); animation-timing-function: linear; }
+  61% { transform: translate(27.5%, -13%) scale(1.95); animation-timing-function: cubic-bezier(.3, .35, .1, 1); }
+  100% { transform: none; }
+}
+
+/* La navaja cerrada junto al palo de la K, que hace de mango */
+.intro__mango { clip-path: polygon(-.3% 100%, 5.51% 36.54%, 15.12% 36.54%, 14.71% 40.23%, 11.71% 61.47%, 11.21% 61.76%, 10.01% 67.14%, 10.51% 69.69%, 11.31% 73.09%, 12.31% 75.07%, 11.31% 77.05%, 9.61% 88.39%, 9.11% 90.37%, 1.1% 100.28%); animation: intro-mango 1.1s both; }
+@keyframes intro-mango { 0% { opacity: 0; } 40%, 96% { opacity: .42; } 100% { opacity: 1; } }
+.intro__pierna { clip-path: polygon(15.82% 73.09%, 18.12% 68.27%, 20.82% 63.46%, 21.4% 63.4%, 31.4% 95.5%, 31.4% 97%, 21.9% 97%, 15.6% 74%); animation: intro-aparece .03s 1.06s both; }
+.intro__hoja { clip-path: polygon(10.01% 67.14%, 11.21% 61.76%, 27.43% 31.73%, 36.84% 31.73%, 36.84% 33.14%, 35.14% 36.83%, 29.13% 47.59%, 20.82% 63.46%, 18.12% 68.27%, 15.82% 73.09%, 15.12% 74.79%, 13.91% 76.06%, 12.31% 75.07%, 11.31% 73.09%, 10.51% 69.69%); transform-origin: var(--giro); animation: intro-abre .62s .66s both, intro-aparece .4s .05s both; }
+@keyframes intro-aparece { from { opacity: 0; } }
+@keyframes intro-abre {
+  0% { transform: rotate(137.6deg); animation-timing-function: cubic-bezier(.6, 0, .9, .6); }
+  66% { transform: rotate(-3.5deg); animation-timing-function: ease-out; }
+  84% { transform: rotate(1deg); }
+  100% { transform: none; }
+}
+/* La estela del giro */
+.intro__estela { inset: -7.1% auto auto -13.12%; width: 54%; aspect-ratio: 1; border-radius: 50%; background: conic-gradient(from 60deg, rgba(200, 220, 255, .6), rgba(150, 190, 255, .16) 40deg, transparent 85deg); -webkit-mask: radial-gradient(closest-side, transparent 20%, #000 60%, #000 95%, transparent); mask: radial-gradient(closest-side, transparent 20%, #000 60%, #000 95%, transparent); animation: intro-abre .62s .66s both, intro-estela .62s .66s both; }
+@keyframes intro-estela { 0%, 100% { opacity: 0; } 50%, 66% { opacity: 1; } }
+
+/* Luces que solo se ven sobre el metal */
+.intro__metal { -webkit-mask: url(../icons/logo.webp) center / 100% 100% no-repeat; mask: url(../icons/logo.webp) center / 100% 100% no-repeat; }
+.intro__pasa { background: linear-gradient(107deg, transparent 40%, #fff 50%, transparent 60%); }
+.intro__hoja .intro__pasa { animation: intro-pasa-hoja .5s .3s ease-in-out both; }
+@keyframes intro-pasa-hoja { from { transform: translateX(-48%); } to { transform: translateX(-2%); } }
+.intro__camara > .intro__metal > .intro__pasa { animation: intro-pasa .8s 1.62s ease-in-out both; }
+@keyframes intro-pasa { from { transform: translateX(-70%); } to { transform: translateX(70%); } }
+.intro__golpe { background: #fff; clip-path: polygon(-1% 30%, 37% 30%, 24% 62%, 32% 101%, -1% 101%); animation: intro-golpe .5s 1.06s ease-out both; }
+@keyframes intro-golpe { 0% { opacity: 0; } 8% { opacity: 1; } 100% { opacity: 0; } }
+
+/* El tajo: una ventana inclinada como las letras se abre desde la navaja hacia la derecha, con la luz en el borde */
+.intro__ventana, .intro__filo, .intro__calor { inset: 0 -8%; animation: intro-tajo .66s 1.1s cubic-bezier(.45, .05, .35, 1) both; }
+.intro__ventana { overflow: hidden; animation: intro-tajo .66s 1.1s cubic-bezier(.45, .05, .35, 1) both, intro-aparece .01s 1.1s both; }
+.intro__ventana > div { inset: 0 6.897%; animation: intro-contra .66s 1.1s cubic-bezier(.45, .05, .35, 1) both; }
+@keyframes intro-tajo { from { transform: translateX(-74.14%) skewX(-17deg); } to { transform: translateX(1.72%) skewX(-17deg); } }
+@keyframes intro-contra { from { transform: skewX(17deg) translateX(86%); } to { transform: skewX(17deg) translateX(-2%); } }
+.intro__calor { background: linear-gradient(90deg, transparent 66%, rgba(190, 217, 255, .55) 86%, #fff); animation: intro-tajo .66s 1.1s cubic-bezier(.45, .05, .35, 1) both, intro-calor 1s 1.1s both; }
+@keyframes intro-calor { 0%, 100% { opacity: 0; } 8%, 52% { opacity: 1; } }
+.intro__filo::before, .intro__filo::after { content: ''; position: absolute; animation: intro-luz .66s 1.1s both; }
+.intro__filo::before { top: -45%; bottom: -45%; right: -2px; width: 5px; background: radial-gradient(closest-side, #fff 55%, transparent); }
+.intro__filo::after { top: -30%; bottom: -30%; right: -9%; width: 18%; background: radial-gradient(closest-side, rgba(150, 195, 255, .5), transparent); }
+@keyframes intro-luz { 0% { opacity: 0; } 10%, 72% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Destello en la punta de la corona */
+.intro__destello { inset: -19.6% auto auto 40.35%; width: 16%; aspect-ratio: 1; background: radial-gradient(closest-side, #fff, transparent) center / 100% 5% no-repeat, radial-gradient(closest-side, #fff, transparent) center / 5% 100% no-repeat, radial-gradient(closest-side, rgba(170, 205, 255, .9), transparent) center / 34% 34% no-repeat; animation: intro-destello .6s 1.55s both; }
+@keyframes intro-destello { 0%, 100% { transform: scale(0); } 40% { transform: scale(1) rotate(20deg); } }
+
+/* Mientras carga la imagen, todo espera quieto */
+html:not(.intro-ya) .intro *, html:not(.intro-ya) .intro *::before, html:not(.intro-ya) .intro *::after { animation-play-state: paused; }

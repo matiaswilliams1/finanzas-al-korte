@@ -4,12 +4,13 @@ import {
   html, $, toast, confirmar, celebrar, mostrarErrores, boton, campoDinero, campoFecha, campoArea, selector, etiqueta, errorCampo,
 } from '../ui/ui.js';
 import { formatoPesos, leerPesos, revisarPesos } from '../core/dinero.js';
-import { enlaceWhatsAppLibre, loQueDebe, resumenDebe, textoNoAbono } from '../core/clientes.js';
+import { loQueDebe, resumenDebe, textoNoAbono } from '../core/clientes.js';
 import { avisoAbono, avisoTermino } from '../core/mensajes.js';
 import { esFechaValida, formatoCorto, hoy, sumarDias } from '../core/fechas.js';
 import { estadoPrestamo, pagoSugerido, validarPago, marcarPerdida, cuentaParaCobro as cuentaCobroDe, crearPago, crearNoPago, crearDescuento, puedeMarcarNoPago } from '../core/prestamos.js';
 import { promesaVigente, textoPromesa, cuandoPromesa, opcionesPromesa } from '../core/promesa.js';
-import { hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta } from './cuentas.js';
+import { pausa, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta } from './cuentas.js';
+import { abrirEnviar } from './enviar.js';
 
 /** Si ese día el préstamo dice «No abonó», pregunta si se cambia por el pago. Devuelve la marca a borrar, null si no hay, o false si cancelan. */
 async function marcaNoPago(pagos, fecha) {
@@ -33,7 +34,7 @@ const cuentaParaCobro = (d, p) => cuentaCobroDe(d, p);
 const AVISO_RENOVADO = 'Este préstamo ya se renovó; borra primero el préstamo nuevo';
 
 /** Botón del aviso para contarle al cliente: recibo del abono o, sin pago, que hoy no abonó. */
-function avisarCliente(prestamoId, pago = null, { reenvio = false } = {}) {
+function paraEnviar(prestamoId, pago = null, { reenvio = false } = {}) {
   const { d, p, pagos, hoyF } = contexto(prestamoId);
   const c = store.obtener('clientes', p.clienteId);
   if (!c) return undefined;
@@ -42,8 +43,14 @@ function avisarCliente(prestamoId, pago = null, { reenvio = false } = {}) {
   // «Terminó de pagar» solo al anotar el abono: no al reenviar un recibo viejo ni si hay una deuda dada por perdida.
   const termino = pago && !reenvio && !total && !d.prestamos.some((x) => x.clienteId === c.id && x.estado === 'perdida');
   const texto = termino ? avisoTermino(d, c.id, { pago }) : pago ? avisoAbono(d, pago, hoyF) : textoNoAbono({ nombre: c.nombre, trato: c.trato, est, total, debe: resumenDebe(d, c.id, hoyF) });
-  return { texto: 'Avisar por WhatsApp', url: enlaceWhatsAppLibre(c.telefono, texto) };
+  const [clave, titulo] = termino ? ['termino', 'Terminó de pagar'] : pago ? ['abono', 'Su abono'] : ['noabono', 'No abonó'];
+  return { clienteId: c.id, mensajes: [{ clave, titulo, texto, ref: pago ? { pago } : { clienteId: c.id } }] };
 }
+
+const avisarCliente = (prestamoId, pago) => {
+  const e = paraEnviar(prestamoId, pago);
+  return e && { texto: 'Avisar por WhatsApp', alTocar: () => abrirEnviar(e.clienteId, e.mensajes) };
+};
 
 /** Aviso del último abono: qué terminó de pagar y, si es préstamo y se sabe lo entregado, cuánto dejó. */
 export function textoTermino(datos, p, hoyF) {
@@ -152,7 +159,7 @@ export function abrirPromesa(prestamoIds) {
 // ---------- Pagar ----------
 
 /** «Abonó» desde el cliente: si tiene varias deudas se pregunta de cuál; con una, va derecho. `soloHoy`: las que tocan hoy. */
-const nombreDeuda = (p) => `${p.origen === 'venta' || p.fiado ? 'Venta' : 'Préstamo'} del ${formatoCorto(p.fechaInicio)}`;
+export const nombreDeuda = (p) => (p.importado ? 'Deuda anterior' : `${p.origen === 'venta' || p.fiado ? 'Venta' : 'Préstamo'} del ${formatoCorto(p.fechaInicio)}`);
 
 export async function abrirAbono(clienteId, { soloHoy = false } = {}) {
   const d = store.datos();
@@ -200,7 +207,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
         <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: editado ? editado.fecha : (fecha || hoyF), requerido: true, min: p.fechaInicio, max: hoyF })}
           ${campoArea({ nombre: 'nota', etiqueta: 'Nota (opcional)', valor: editado?.nota || '', filas: 2 })}
-          ${editado && editado.tipo !== 'nopago' ? html`<a class="btn btn--secundario btn--bloque" href="${avisarCliente(prestamoId, editado, { reenvio: true })?.url || '#'}" target="_blank" rel="noopener">Enviar recibo por WhatsApp</a>` : ''}
+          ${editado && editado.tipo !== 'nopago' ? boton('Enviar recibo por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-recibo': '1' } }) : ''}
           ${editado ? boton('Borrar abono', { variante: 'texto', bloque: true, attrs: { 'data-eliminar': '1' } }) : ''}
         </div></details>
         ${boton('Guardar', { tipo: 'submit', bloque: true })}
@@ -216,6 +223,12 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
       const campo = form.elements.valor;
       if (leer().valor > saldo) errorCampo(campo, `El pago supera el saldo de ${formatoPesos(saldo)}`);
       else if (revisarPesos(campo.value).valor !== null) errorCampo(campo, null); // si no se entendió, deja el aviso que puso el campo
+    });
+
+    $('[data-recibo]', form)?.addEventListener('click', async () => {
+      const e = paraEnviar(prestamoId, editado, { reenvio: true });
+      if (!e) { toast('Este préstamo no tiene cliente', { tipo: 'error' }); return; }
+      cerrar(null); await pausa(); abrirEnviar(e.clienteId, e.mensajes);
     });
 
     $('[data-eliminar]', form)?.addEventListener('click', async () => {

@@ -38,6 +38,7 @@
 .bi-linea:empty { display: none; }
 .bi-dos { grid-template-columns: 1fr 1fr; align-items: end; }
 .bi-dos > * { min-width: 0; }
+.bi-dos:has(> [hidden]) { grid-template-columns: 1fr; }
 .ng-linea .bi-dos { grid-template-columns: 2fr 3fr; }
 .ng-plan .bi-dos:has(.campo--dinero) { grid-template-columns: 3fr 2fr; }
 @media (max-width: 479px) { /* a media fila también debe caber 1.252.160.000 */
@@ -172,16 +173,40 @@ html.letra-grande .banco-op { font-size: 16px; }
   .p-tabla-scroll .im-tabla, .p-tabla-scroll .im-tabla > tbody, .p-tabla-scroll .im-tabla > thead { min-width: 0; }
 }
 
-/* ---------- Estado de cuenta: el texto y la impresión ---------- */
-.cb-cuenta__texto { flex-shrink: 0; width: 100%; min-height: 10rem; padding: var(--e-3); border: 1px solid var(--borde); border-radius: var(--r-m); font: inherit; line-height: 1.5; resize: none; background: var(--superficie); color: inherit; }
+/* ---------- Enviarle al cliente: la imagen y su impresión ---------- */
+.ev-opciones .chips { flex-wrap: wrap; }
+.ev-opciones .chip { flex: 1 1 30%; }
+.ev-img { flex-shrink: 0; width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-m); }
+.ev-img[hidden], .ev-foto:empty { display: none; }
+.ev-foto { display: flex; justify-content: center; }
+.ev-foto .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ev-pie .btn { min-width: 0; padding-inline: var(--e-2); white-space: normal; line-height: 1.2; text-align: center; }
+.ev-pie [data-principal] { flex: 2; }
+.ev-pie { flex-wrap: wrap; }
+.ev-pie p { flex: 1 0 100%; }
+
+/* Primeros pasos */
+.pasos__barra { display: flex; gap: 4px; }
+.pasos__barra span { flex: 1; height: 8px; border-radius: 4px; background: var(--realce); }
+.pasos__barra .pasos__va { background: var(--azul); }
+.pasos__si { display: grid; place-items: center; width: 100%; height: 100%; background: var(--azul); color: #fff; }
+.pasos__ejemplo { display: flex; flex-direction: column; justify-content: center; gap: var(--e-3); min-height: 232px; padding: var(--e-4); border-radius: var(--r-l); background: var(--superficie-2); pointer-events: none; }
+.pasos__que { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-2); }
+.pasos__que .an-op { justify-content: center; min-height: 48px; padding: var(--e-2); text-align: center; }
+.pasos__van { flex: none; }
+@media (max-height: 640px) { .pasos__ejemplo { min-height: 0; padding: var(--e-3); } .pasos__recibo canvas { width: 150px; } }
+.pasos__total { font-size: var(--t-xl); margin-bottom: var(--e-2); }
+.pasos__recibo canvas { display: block; width: min(100%, 230px); height: auto; margin: 0 auto; border-radius: var(--r-s); }
+.pasos__aviso { display: flex; justify-content: space-between; gap: var(--e-3); padding: var(--e-4); border-radius: var(--r-m); background: var(--negro); color: #fff; }
 @media print {
   html, body { background: #fff !important; }
   .firma { display: none; }
-  body.imprimiendo-cuenta > *:not(.hoja__fondo) { display: none !important; }
-  body.imprimiendo-cuenta .hoja__fondo { position: static !important; background: none !important; display: block !important; }
-  body.imprimiendo-cuenta .hoja { position: static !important; box-shadow: none !important; max-width: none !important; max-height: none !important; }
-  body.imprimiendo-cuenta .hoja__cabeza button, body.imprimiendo-cuenta .cb-cuenta .btn { display: none !important; }
-  body.imprimiendo-cuenta .cb-cuenta__texto { border: 0; height: auto !important; overflow: visible; }
+  body.imprimiendo-recibo > *:not(.hoja__fondo) { display: none !important; }
+  body.imprimiendo-recibo .hoja__fondo { position: static !important; background: none !important; display: block !important; padding: 0 !important; }
+  body.imprimiendo-recibo .hoja { position: static !important; display: block !important; overflow: visible !important; box-shadow: none !important; max-width: none !important; max-height: none !important; }
+  body.imprimiendo-recibo .hoja__cuerpo { display: block !important; overflow: visible !important; padding: 0 !important; }
+  body.imprimiendo-recibo :is(.hoja__cabeza, .hoja__cuerpo > :not(.ev-img)) { display: none !important; }
+  body.imprimiendo-recibo .ev-img { display: block; width: auto; max-width: 100%; max-height: 96vh; margin: 0 auto; border: 0; }
 }
 
 /* ---------- Tableta y computador: las listas pasan a tarjetas en columnas ---------- */
@@ -195,6 +220,7 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
   [data-pantalla="inicio"] .pantalla, [data-pantalla="cuentas"] .pantalla, [data-pantalla="inventario"] .pantalla { max-width: 960px; }
   :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; background: none; border: 0; border-radius: 0; overflow: visible; }
   :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista > * { border: 1px solid var(--borde); border-radius: var(--r-l); }
+  #vista .bi-lado .lista { grid-template-columns: 1fr; } /* «Primeros pasos» es un solo renglón: de lado a lado */
 }
 @media (min-width: 1000px) {
   .pantalla { max-width: 908px; padding: var(--e-5); }

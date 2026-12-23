@@ -8,13 +8,15 @@ import { estadoPrestamo, lineaCuentaAbierta } from '../core/prestamos.js';
 import { porDevolver } from '../core/inventario.js';
 import { mensajesDelCliente } from '../core/mensajes.js';
 import {
-  loQueDebe, enlaceWhatsAppLibre, quienMeDebe, historialCliente,
+  loQueDebe, quienMeDebe, historialCliente,
   formatoTelefono, resumenDebe, fotosHuerfanas,
 } from '../core/clientes.js';
+import { abrirEnviar } from './enviar.js';
+import { comprimirImagen } from './fotos.js';
 import { pintar, hojaForm, alEnviar, pausa } from './cuentas.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { etiquetaEstado } from './prestamos.js';
-import { abrirAbono, abrirPromesa } from './prestamo-acciones.js';
+import { nombreDeuda, abrirAbono, abrirPromesa } from './prestamo-acciones.js';
 
 
 const CALIFICACIONES = {
@@ -28,31 +30,6 @@ async function urlDeFoto(id) {
   const u = await store.urlFoto(id);
   if (u) urlCache.set(id, u);
   return u;
-}
-
-async function comprimirImagen(archivo, max = 1280) {
-  let fuente = null; let ancho = 0; let alto = 0; let liberar = () => {};
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const b = await createImageBitmap(archivo, { imageOrientation: 'from-image' });
-      fuente = b; ancho = b.width; alto = b.height; liberar = () => b.close?.();
-    } catch (e) { fuente = null; }
-  }
-  if (!fuente) {
-    const url = URL.createObjectURL(archivo);
-    const img = new Image();
-    await new Promise((ok, mal) => { img.onload = ok; img.onerror = mal; img.src = url; });
-    fuente = img; ancho = img.naturalWidth; alto = img.naturalHeight; liberar = () => URL.revokeObjectURL(url);
-  }
-  const factor = Math.min(1, max / Math.max(ancho, alto));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(ancho * factor));
-  canvas.height = Math.max(1, Math.round(alto * factor));
-  canvas.getContext('2d').drawImage(fuente, 0, 0, canvas.width, canvas.height);
-  liberar();
-  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.8));
-  if (!blob) throw new Error('No se pudo comprimir');
-  return blob;
 }
 
 registrarPantalla('cliente', { titulo: 'Cliente', pestaña: 'clientes', atras: 'inicio', render: renderCliente });
@@ -74,9 +51,9 @@ function renderCliente(cont, { id } = {}) {
   const items = d.prestamos.filter((p) => p.clienteId === id).map((p) => ({ p, est: estadoPrestamo(p, d.pagos, hoyF) }));
   const activos = items.filter((x) => textos.has(x.p.id));
   const cerrados = items.filter((x) => x.est.cerrado);
-  const nombreDeuda = (p) => (textos.get(p.id) && textos.get(p.id) !== 'Préstamo' ? textos.get(p.id) : `${p.origen === 'venta' || p.fiado ? 'Venta' : 'Préstamo'} del ${formatoCorto(p.fechaInicio)}`);
+  const comoSeLlama = (p) => (textos.get(p.id) && textos.get(p.id) !== 'Préstamo' ? textos.get(p.id) : nombreDeuda(p));
   const filaDeuda = ({ p, est }) => fila({
-    titulo: nombreDeuda(p),
+    titulo: comoSeLlama(p),
     subtitulo: html`${est.cerrado ? '' : p.abierto || p.fiado ? lineaCuentaAbierta(p) : `Pagó ${est.cuotasPagadas} de ${est.cuotas.length} cuota${est.cuotas.length === 1 ? '' : 's'}`} ${est.cerrado || est.diasAtraso > 0 ? etiquetaEstado(est, p) : ''}`,
     derecha: cifra(est.cerrado ? p.totalDevolver : est.saldo, { tam: 's' }), ruta: `prestamo?id=${p.id}`,
   });
@@ -127,7 +104,7 @@ function renderCliente(cont, { id } = {}) {
       </div></details>
     </div>`, {
     abono: () => abrirAbono(id),
-    escribir: () => abrirEscribir(c, hoyF),
+    escribir: () => abrirEnviar(c.id, mensajesDelCliente(store.datos(), c.id, hoyF)),
     editar: () => abrirFormCliente({ id }),
     prestamo: () => abrirFormPrestamo({ clienteId: id }),
     quedo: () => abrirPromesa(activos.map((x) => x.p.id)),
@@ -176,56 +153,6 @@ function renderCliente(cont, { id } = {}) {
 /** W25: fotos de clientes ya borrados. También se llama al abrir la app, por si se cerró antes de soltarlas. */
 export function soltarFotosHuerfanas() {
   for (const fid of fotosHuerfanas(store.datos(), [...enEspera])) store.borrar('fotos', fid).catch((e) => console.error('Fotos huérfanas:', e?.message));
-}
-
-/** Qué mandarle por WhatsApp: los mensajes que aplican hoy. */
-function abrirEscribir(c, hoyF) {
-  const [primero, ...resto] = mensajesDelCliente(store.datos(), c.id, hoyF);
-  if (primero.clave === 'cuenta') return abrirHojaCuenta(primero.texto, c.telefono);
-  const cuenta = resto[resto.length - 1].texto;
-  const opcion = (m, i) => {
-    const variante = i ? 'secundario' : 'primario';
-    return m.clave === 'cuenta' ? boton(m.titulo, { variante, bloque: true, attrs: { 'data-cuenta': '1' } })
-      : html`<a class="btn btn--${variante} btn--bloque" href="${enlaceWhatsAppLibre(c.telefono, m.texto)}" target="_blank" rel="noopener">${m.titulo}</a>`;
-  };
-  const h = abrirHoja({
-    titulo: `Escribirle a ${c.nombre}`,
-    contenido: html`<div class="pila">
-      <p class="texto-2">Se abre WhatsApp con el mensaje escrito. Tú lo envías.</p>
-      ${[primero, ...resto].map(opcion)}
-      ${c.telefono ? '' : html`<p class="texto-2">No tiene teléfono guardado: WhatsApp te deja escoger el contacto.</p>`}
-    </div>`,
-    alAbrir: (el, cerrar) => $('[data-cuenta]', el).addEventListener('click', () => { cerrar(); h.cerrada.then(() => pausa()).then(() => abrirHojaCuenta(cuenta, c.telefono)); }),
-  });
-  return h;
-}
-
-/** C22: estado de cuenta en pantalla, con WhatsApp, Copiar e Imprimir. */
-export function abrirHojaCuenta(texto, telefono) {
-  return abrirHoja({
-    titulo: 'Estado de cuenta',
-    ancho: 'ancho',
-    contenido: html`<div class="pila cb-cuenta">
-      <textarea class="cb-cuenta__texto" readonly rows="${Math.min(24, String(texto).split('\n').length + 1)}" aria-label="Estado de cuenta">${texto}</textarea>
-      <a class="btn btn--primario btn--bloque" href="${enlaceWhatsAppLibre(telefono, texto)}" target="_blank" rel="noopener">Enviar por WhatsApp</a>
-      ${boton('Copiar', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'copiar' } })}
-      ${boton('Imprimir o guardar PDF', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'imprimir' } })}
-    </div>`,
-    alAbrir: (el) => {
-      const ta = el.querySelector('textarea');
-      ta.style.height = `${ta.scrollHeight + 2}px`; // se ve entero, sin recuadro que se desplaza
-      delegar(el, 'click', '[data-accion]', async (ev, b) => {
-        if (b.dataset.accion === 'copiar') {
-          try { await navigator.clipboard.writeText(texto); toast('Copiado. Pégalo en WhatsApp', { tipo: 'ok' }); }
-          catch (e) { ta?.focus(); ta?.select(); toast('Ya está seleccionado: mantén presionado y elige Copiar'); }
-        } else if (b.dataset.accion === 'imprimir') {
-          document.body.classList.add('imprimiendo-cuenta');
-          window.addEventListener('afterprint', () => document.body.classList.remove('imprimiendo-cuenta'), { once: true });
-          try { window.print(); } catch (e) { document.body.classList.remove('imprimiendo-cuenta'); }
-        }
-      });
-    },
-  });
 }
 
 async function verFoto(fotoId) {

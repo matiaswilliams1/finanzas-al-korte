@@ -353,8 +353,8 @@ export function historialCliente(datos, clienteId, { palabra = 'venta a crédito
   for (const p of propios) {
     const venta = p.fiado || p.origen === 'venta';
     out.push({
-      fecha: p.fechaInicio, tipo: venta ? 'venta' : 'prestamo', valor: venta ? p.totalDevolver : p.entregado ?? p.totalDevolver,
-      texto: p.fiado ? (p.nota ? `Fiado · ${p.nota}` : 'Fiado') : venta ? `Venta a crédito: ${textoVenta(p, movs, productos)}` : p.importado && p.importado !== true ? 'Préstamo pasado desde mi nota' : 'Préstamo entregado',
+      fecha: p.fechaInicio, tipo: venta ? 'venta' : 'prestamo', valor: venta || p.importado ? p.totalDevolver : p.entregado ?? p.totalDevolver,
+      texto: p.fiado ? (p.nota ? `Fiado · ${p.nota}` : 'Fiado') : venta ? `Venta a crédito: ${textoVenta(p, movs, productos)}` : p.importado ? 'Ya te debía' : 'Préstamo entregado',
     });
   }
   for (const g of vivos(datos.pagos)) {
@@ -411,5 +411,6 @@ function lineaEstado(datos, i, hoyF, u) {
   const est = estadoPrestamo(pr, datos.pagos || [], hoyF);
   const n = pr.abierto === true || pr.fiado === true ? 0 : cuotasQueDebe(est);
   const cuotas = n > 0 ? ` ${u ? 'Debe' : 'Debes'} ${n} cuota${plural(n)} (${formatoPesos(est.aCobrarHoy)}${conRecargo(est.moraPendiente)}).` : '';
-  return `• ${i.texto} del ${formatoCorto(pr.fechaInicio)}: ${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
+  const que = pr.importado ? 'Deuda anterior' : `${i.texto} del ${formatoCorto(pr.fechaInicio)}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
+  return `• ${que}: ${pr.importado && !abonado ? '' : `${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, `}restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
 }

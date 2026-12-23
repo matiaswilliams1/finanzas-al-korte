@@ -9,7 +9,7 @@ import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js
 // Pantallas y módulos se cargan por separado con import(): si uno falla, el resto de la app sigue.
 const PANTALLAS = [
   'entrada', 'inicio', 'ajustes', 'cuentas', 'clientes', 'prestamos', 'prestamo-form', 'prestamo-acciones',
-  'registrar', 'importar', 'guia', 'movimientos', 'inventario',
+  'registrar', 'importar', 'guia', 'movimientos', 'inventario', 'pasos',
 ];
 const MODULOS = ['personal', 'prestamos', 'compraventa'];
 const SIN_MARCO = new Set(['entrada']); // pantalla completa: sin barra ni navegación

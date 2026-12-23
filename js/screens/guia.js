@@ -77,7 +77,7 @@ registrarPantalla('guia', {
       const cuenta = (nombre, tipo, valor) => ({ nombre, tipo, saldoInicial: valor || 0, ...(valor === null ? { saldoPorPoner: true } : {}) });
       const cuentas = [cuenta('Efectivo', 'efectivo', v.efectivo), ...filas().map((x) => cuenta(x.dataset.puesto, 'banco', v[$('input', x).name]))];
       await guardar(cuentas, v.vende);
-      ir('inicio');
+      ir('pasos');
     });
   },
 });

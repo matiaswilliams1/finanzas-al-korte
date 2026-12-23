@@ -1,0 +1,224 @@
+// Primeros pasos: lo que falta para dejar la app lista y cómo se usa. Cada paso abre el formulario de siempre.
+import * as store from '../data/store.js';
+import { modulosEfectivos } from '../data/esquema.js';
+import { registrarPantalla, ir, repintar } from '../ui/router.js';
+import { html, montar, delegar, boton, fila, icono, campoTexto, abrirHoja, toast, $ } from '../ui/ui.js';
+import { pintarRecibo } from '../ui/recibo.js';
+import { pasos, productosPorCompletar, clientesSinCelular } from '../core/pasos.js';
+import { hoy, sumarDias } from '../core/fechas.js';
+import { alEnviar } from './cuentas.js';
+import { guardarCopia } from './copia.js';
+import { comoInstalar } from './entrada.js';
+import { guardarFotoProducto } from './fotos.js';
+import { abrirFormProducto } from './inventario.js';
+import { abrirFormPrestamo } from './prestamo-form.js';
+
+const pausa = () => new Promise((r) => setTimeout(r, 60)); // que una hoja termine de cerrarse antes de abrir la otra
+const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
+const marcar = (cambios) => store.guardarAjustes({ pasos: { ...store.ajustes().pasos, ...cambios } });
+
+function misPasos() {
+  const aj = store.ajustes();
+  return pasos(store.datos(), {
+    vende: modulosEfectivos(aj).has('compraventa'), google: esGoogle(), copia: !!localStorage.getItem('finanzas-al-korte.copia'),
+    instalada: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    visto: !!aj.pasos?.visto, nadieDebe: !!aj.pasos?.nadieDebe,
+  });
+}
+
+/** El renglón de «Mi negocio»: sale mientras falte algo y no lo hayan quitado. */
+export function avisoPasos() {
+  const lista = misPasos(), faltan = lista.filter((p) => !p.listo);
+  if (!faltan.length || store.ajustes().pasos?.ocultos) return '';
+  return html`<div class="lista">${fila({ titulo: 'Primeros pasos', subtitulo: `Vas ${lista.length - faltan.length} de ${lista.length}. Sigue: ${faltan[0].titulo}`, derecha: icono('flecha'), ruta: 'pasos' })}</div>`;
+}
+
+/** Abre una hoja y devuelve lo que se escogió (`data-que`), o null si la cerraron. */
+async function escoger(titulo, contenido, alAbrir) {
+  let que = null;
+  const { cerrada } = abrirHoja({ titulo, contenido, alAbrir: (el, cerrar) => {
+    delegar(el, 'click', '[data-que]', (ev, b) => { que = b.dataset.que; cerrar(); });
+    alAbrir?.(el);
+  } });
+  await cerrada;
+  await pausa();
+  return que;
+}
+
+async function productos() {
+  if (!store.datos().productos.some((p) => !p.archivado)) { if (!(await abrirFormProducto())) return; await pausa(); }
+  const cuerpo = () => {
+    const lista = productosPorCompletar(store.datos());
+    return html`${lista.length ? html`<div class="lista">${lista.map(({ producto: p, sinFoto, falta }) => html`<div class="fila">
+        <div class="fila__cuerpo"><div class="fila__titulo">${p.nombre}</div><div class="fila__sub">Falta ${falta.join(', ')}</div></div>
+        ${sinFoto ? html`<label class="btn btn--secundario btn--chico ng-subir">Ponerle foto<input type="file" accept="image/*" data-foto="${p.id}" aria-label="Foto de ${p.nombre}"></label>`
+          : boton('Completar', { variante: 'secundario', chico: true, attrs: { 'data-que': p.id, 'aria-label': `Completar ${p.nombre}` } })}</div>`)}</div>`
+      : html`<p class="texto-2">Todos tienen foto, costo y precio.</p>`}
+      <div class="hoja__pie">${boton('Agregar otro producto', { attrs: { 'data-que': 'nuevo' } })}</div>`;
+  };
+  for (;;) {
+    const que = await escoger('Tus productos', html`<div class="pila" data-cuerpo>${cuerpo()}</div>`, (el) => el.addEventListener('change', async (ev) => {
+      el.dispatchEvent(new Event('hoja:limpia')); // la foto se guarda enseguida: al cerrar no hay nada que perder
+      const { files, dataset } = ev.target;
+      if (!dataset.foto || !files?.[0]) return;
+      try { await guardarFotoProducto(dataset.foto, files[0]); } catch { toast('No se pudo guardar la foto', { tipo: 'error' }); }
+      montar($('[data-cuerpo]', el), cuerpo());
+    }));
+    if (!que) return;
+    await abrirFormProducto(que === 'nuevo' ? {} : { id: que });
+    await pausa();
+  }
+}
+
+async function deudas() {
+  const que = await escoger('Quién te debe hoy', html`<div class="pila">
+    <p class="texto-2">Anota lo que todavía te deben. Como esa plata ya la habías entregado, no se descuenta de tus cuentas.</p>
+    ${boton('Pegar mi lista', { bloque: true, attrs: { 'data-que': 'lista' } })}
+    <p class="campo__ayuda">Si la tienes en un chat o en una nota, cópiala y la app la entiende.</p>
+    ${boton('Anotar uno por uno', { variante: 'secundario', bloque: true, attrs: { 'data-que': 'uno' } })}
+    ${store.datos().prestamos.length ? '' : boton('Nadie me debe', { variante: 'texto', bloque: true, attrs: { 'data-que': 'nadie' } })}</div>`);
+  if (que === 'lista') ir('importar');
+  else if (que === 'uno') { // otro y otro, hasta que cierren la ventana
+    let titulo = 'Quién te debe';
+    while (await abrirFormPrestamo({ yaPrestado: true, titulo })) { titulo = '¿Quién más te debe?'; await pausa(); }
+  }
+  else if (que === 'nadie') await marcar({ nadieDebe: true });
+}
+
+function celulares() {
+  const faltan = clientesSinCelular(store.datos());
+  if (!faltan.length) { toast('Todos tus clientes ya tienen celular', { tipo: 'ok' }); return; }
+  abrirHoja({
+    titulo: 'El celular de tus clientes',
+    contenido: html`<form class="pila" novalidate>
+      ${faltan.map((c) => campoTexto({ nombre: c.id, etiqueta: c.nombre, tipo: 'tel', placeholder: '300 123 4567', attrs: { autocomplete: 'off' } }))}
+      <div class="hoja__pie">${boton('Guardar', { tipo: 'submit' })}</div></form>`,
+    alAbrir: (el, cerrar) => alEnviar($('form', el), async (v) => {
+      const puestos = faltan.map((c) => [c.id, String(v[c.id] || '').replace(/\D/g, '')]).filter(([, telefono]) => telefono);
+      for (const [id, telefono] of puestos) await store.actualizar('clientes', id, { telefono });
+      if (puestos.length) toast(puestos.length === 1 ? 'Celular guardado' : `${puestos.length} celulares guardados`, { tipo: 'ok' });
+      cerrar();
+    }),
+  });
+}
+
+async function guardar() {
+  if (esGoogle()) { ir('ajustes'); return; }
+  const que = await escoger('Que no se pierda nada', html`<div class="pila">
+    <p class="texto-2">Hoy todo está solo en este aparato. Si se daña o se pierde, así lo recuperas.</p>
+    ${boton('Entrar con Google', { bloque: true, attrs: { 'data-que': 'google' } })}
+    <p class="campo__ayuda">Se guarda solo, en tu propio Google Drive.</p>
+    ${boton('Guardar una copia', { variante: 'secundario', bloque: true, attrs: { 'data-que': 'copia' } })}
+    <p class="campo__ayuda">Es un archivo. Guárdalo fuera de este aparato y repítelo cada semana. No incluye las fotos.</p></div>`);
+  if (que === 'google') ir('ajustes');
+  else if (que === 'copia') { guardarCopia(); repintar(); }
+}
+
+const instalar = () => abrirHoja({ titulo: 'Instala la app', contenido: html`<div class="pila"><p>${comoInstalar()}</p>
+  ${/iPhone|iPad/.test(navigator.userAgent) && !esGoogle() ? html`<p class="banner banner--alerta">En iPhone, lo que ya anotaste aquí no pasa solo: guarda una copia y recupérala en la app instalada.</p>` : ''}</div>` });
+
+// ---------- Aprende a usarla ----------
+
+const renglon = (nombre, valor) => html`<div class="capital__fila"><span class="capital__nombre">${nombre}</span><span class="capital__valor">${valor}</span></div>`;
+const capital = (dentro) => html`<div class="capital">${dentro}</div>`;
+
+// [título, qué hacer, cómo se ve]. Los nombres de los botones son los de la app: lo revisa tests/pasos.test.js.
+export const LECCIONES = [
+  ['Todo empieza en «+ Anotar»', 'Está en todas las pantallas. Tócalo y escoge qué pasó.',
+    () => html`<span class="btn btn--primario btn--bloque">+ Anotar</span><div class="pasos__que">${['Me abonaron', 'Presté', 'Vendí', 'Gasté'].map((t) => html`<span class="an-op">${t}</span>`)}</div>`],
+  ['Te abonaron', 'En «Mi negocio», toca «Abonó» y di a cuál cuenta entró: la deuda baja y tu cuenta sube. Si no pagó, toca «No abonó».',
+    () => html`<div class="lista"><div class="bi-cliente"><div class="bi-fila__cab"><span class="fila__avatar">AT</span><span class="bi-fila__txt"><span class="bi-fila__l1"><strong>Ana Torres</strong><strong>$570.000</strong></span><span class="texto-2">Le toca hoy · $30.000</span></span></div>
+      <div class="bi-botones"><span class="btn btn--primario">Abonó</span><span class="btn btn--secundario">No abonó</span></div></div></div>`],
+  ['Vendiste', 'En «+ Anotar», toca «Vendí», escoge el producto y si te pagan «De contado», «Después» o «En cuotas». El inventario baja solo.',
+    () => html`<div class="lista"><div class="fila"><span class="fila__avatar">C</span><div class="fila__cuerpo"><div class="fila__titulo">Cera</div><div class="fila__sub">Quedan 22</div></div><strong>$18.000</strong></div></div>`],
+  ['Mándale su cuenta', 'Al guardar sale un botón de WhatsApp. Tócalo y le envías esta imagen: lo que compró, lo que abonó y lo que debe.', reciboEjemplo],
+  ['Tu Capital General', 'Es tu efectivo, lo que tienes en cada banco y lo que te deben. Está arriba, en «Mi negocio».',
+    () => capital(html`<p class="capital__rotulo">Capital General</p><p class="negrita pasos__total">$1.600.000</p>${renglon('Efectivo', '$400.000')}${renglon('Nequi', '$630.000')}${renglon('Cartera general', '$570.000')}`)],
+  ['Cuadra la caja', 'Al final del día cuenta tu plata y toca «Cuadrar caja»: la app te dice si sobra o falta.',
+    () => capital(html`${renglon('Efectivo', '$400.000')}<span class="btn btn--primario btn--bloque">Cuadrar caja</span>`)],
+  ['¿Te equivocaste?', 'Toca «Deshacer» apenas guardas. Si fue antes, toca lo que anotaste y edítalo o bórralo.',
+    () => html`<div class="pasos__aviso">Abonó $30.000<strong>Deshacer</strong></div>`],
+];
+
+function reciboEjemplo() {
+  const foto = store.datos().fotos.find((f) => f.productoId); // si ya hay una foto, el ejemplo es con un producto suyo
+  const nombre = store.datos().productos.find((p) => p.id === foto?.productoId)?.nombre || 'Cera para el pelo', h = hoy();
+  const caja = document.createElement('div');
+  caja.className = 'pasos__recibo';
+  pintarRecibo({
+    titulo: 'Abono recibido', nombre: 'Ana Torres', fecha: h, rotulo: '', nota: '', abonos: [], termina: null,
+    cosas: [{ nombre, productoId: 'ejemplo', fotoId: foto?.id || null, detalle: '2 × $18.000', valor: null }],
+    cuentas: [{ texto: 'Saldo anterior', valor: 36000 }, { texto: 'Abono en Nequi', valor: -20000 }], total: { texto: 'Saldo pendiente', valor: 16000 },
+    proximos: [{ fecha: sumarDias(h, 7), valor: 16000, queda: 0 }],
+  }, store.urlFoto).then((lienzo) => caja.append(lienzo));
+  return caja;
+}
+
+function usar() {
+  let n = 0;
+  abrirHoja({
+    titulo: 'Aprende a usarla',
+    contenido: html`<div class="pila" data-leccion aria-live="polite"></div>
+      <div class="hoja__pie">${boton('Atrás', { variante: 'secundario', attrs: { 'data-mover': '-1' } })}${boton('Siguiente', { attrs: { 'data-mover': '1' } })}</div>`,
+    alAbrir: (el, cerrar) => {
+      const pintar = () => {
+        const [titulo, texto, ejemplo] = LECCIONES[n];
+        montar($('[data-leccion]', el), html`<div class="pasos__ejemplo" aria-hidden="true" data-ejemplo></div>
+          <div class="hilera hilera--entre"><h3>${titulo}</h3><span class="texto-2 pasos__van">${n + 1} de ${LECCIONES.length}</span></div><p>${texto}</p>`);
+        el.querySelector('.hoja__cuerpo').scrollTop = 0; // en pantallas chicas la anterior pudo quedar rodada
+        const e = ejemplo(), caja = $('[data-ejemplo]', el);
+        if (e instanceof Node) caja.append(e); else montar(caja, e);
+        $('[data-mover="-1"]', el).hidden = !n;
+        $('[data-mover="1"]', el).textContent = n === LECCIONES.length - 1 ? 'Entendido' : 'Siguiente';
+      };
+      delegar(el, 'click', '[data-mover]', (ev, b) => {
+        if (n + Number(b.dataset.mover) >= LECCIONES.length) { marcar({ visto: true }); cerrar(); return; }
+        n += Number(b.dataset.mover);
+        pintar();
+      });
+      pintar();
+    },
+  });
+}
+
+const plata = () => {
+  const cuentas = store.datos().cuentas.filter((c) => !c.archivada), falta = cuentas.find((c) => c.saldoPorPoner);
+  ir(!cuentas.length ? 'guia' : falta ? `cuenta?id=${encodeURIComponent(falta.id)}` : 'cuentas');
+};
+
+const ACCIONES = { plata, productos, deudas, celulares, guardar, instalar, usar };
+
+registrarPantalla('pasos', {
+  titulo: 'Primeros pasos',
+  pestaña: 'inicio',
+  atras: 'inicio',
+  vivo: true,
+  render(cont) {
+    const lista = misPasos(), van = lista.filter((p) => p.listo).length, completo = van === lista.length;
+    montar(cont, html`<div class="n-guia pila pila--grande">
+      <div class="pila pila--chica">
+        <h1>${completo ? '¡Tu app quedó lista!' : 'Deja tu app lista'}</h1>
+        <p class="texto-2">${completo ? 'Ya tiene todo lo que necesita para ayudarte.' : `Vas ${van} de ${lista.length}. Hazlo a tu ritmo: todo queda guardado.`}</p>
+        <div class="pasos__barra" aria-hidden="true">${lista.map((p) => (p.listo ? html`<span class="pasos__va"></span>` : html`<span></span>`))}</div>
+      </div>
+      <div class="lista">${lista.map((p, i) => fila({
+        titulo: p.titulo, subtitulo: p.texto, derecha: p.listo ? 'Listo' : icono('flecha'), attrs: { 'data-paso': p.clave },
+        avatar: p.listo ? html`<span class="pasos__si">${icono('check', { tam: 22 })}</span>` : String(i + 1),
+      }))}</div>
+      <div class="pila">
+        ${boton('Ir a mi negocio', { bloque: true, attrs: { 'data-ir': 'inicio' } })}
+        ${completo || store.ajustes().pasos?.ocultos ? '' : boton('No mostrar más en Mi negocio', { variante: 'texto', bloque: true, attrs: { 'data-ir': 'ocultar' } })}
+      </div></div>`);
+    const quitar = [
+      delegar(cont, 'click', '[data-paso]', (ev, el) => {
+        Promise.resolve().then(() => ACCIONES[el.dataset.paso]()).catch((e) => { console.error('Primeros pasos:', e?.message); toast('No se pudo abrir. Intenta de nuevo', { tipo: 'error' }); });
+      }),
+      delegar(cont, 'click', '[data-ir]', async (ev, el) => {
+        if (completo || el.dataset.ir === 'ocultar') await marcar({ ocultos: true });
+        if (el.dataset.ir === 'ocultar') toast('Los encuentras cuando quieras en Ajustes', { duracion: 5000 });
+        ir('inicio');
+      }),
+    ];
+    return () => quitar.forEach((f) => f());
+  },
+});

@@ -1,5 +1,5 @@
 /* Finanzas al Korte: negro, plata, azul y rojo del logo. Azul = plata que entra o está al día; rojo = lo que deben o sale.
-   Nada se mueve: ni animaciones ni transiciones (lo revisa tests/app.test.js). */
+   Nada se mueve: ni animaciones ni transiciones, salvo la entrada (css/intro.css). Lo revisa tests/app.test.js. */
 :root {
   color-scheme: light;
   --negro: #0B0C0E;      --plata: #C4C9D1;      /* encabezado y Capital General, como el logo */
@@ -54,11 +54,11 @@ img, svg { display: block; max-width: 100%; }
 .barra__titulo { font-size: var(--t-l); flex: 1; min-width: 0; padding: var(--e-2) 0; overflow-wrap: anywhere; }
 .barra__titulo:empty { display: none; }
 .barra .btn--icono { color: #fff; }
-/* «Finanzas al» + el logo: juntos dicen el nombre. El archivo trae abajo el lema, que aquí se recorta.
+/* «Finanzas al» + el logo: juntos dicen el nombre.
    Si no caben los dos (celular pequeño con el aviso de Google), «Finanzas al» pasa al renglón de abajo, que no se ve. */
 .logo { display: flex; flex-wrap: wrap-reverse; align-content: flex-end; align-items: flex-start; column-gap: 7px; height: 38px; overflow: hidden; min-width: 0; flex: 1; }
 .logo span { white-space: nowrap; padding-bottom: 6px; font-size: 15px; font-weight: 600; line-height: 1.1; color: var(--plata); }
-.logo img { flex: none; max-width: none; height: 38px; width: 111px; object-fit: cover; object-position: top; }
+.logo img { flex: none; max-width: none; height: 38px; width: 107.5px; }
 .pestanas { display: flex; max-width: 720px; margin: 0 auto; }
 .pestana { position: relative; flex: 1 1 0; min-width: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.1; padding: var(--e-1); color: var(--plata); font-weight: 600; font-size: 16px; }
 .pestana[aria-current="page"] { color: #fff; }
@@ -260,7 +260,7 @@ html:has([data-pantalla="entrada"]) { background: var(--negro); }
   .barra__in { max-width: none; min-height: 68px; }
   .logo span { font-size: 17px; }
   .logo { height: 44px; }
-  .logo img { height: 44px; width: 129px; }
+  .logo img { height: 44px; width: 124.5px; }
   .pestanas { position: absolute; left: calc(var(--margen) + 250px); top: var(--seg-arriba); width: 330px; }
   .pestana { min-height: 68px; }
   /* El mismo botón «Anotar» de abajo, subido a la barra, junto al engranaje. */

@@ -107,10 +107,11 @@ export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace,
     b.addEventListener('click', () => { quitar(); accion.alTocar?.(); });
     t.append(b);
   }
-  if (enlace) { // va después de «Deshacer»: { texto, url }
-    const a = document.createElement('a');
-    a.className = 'toast__accion toast__enlace'; a.href = enlace.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = enlace.texto;
-    t.append(a);
+  if (enlace) { // va después de «Deshacer»: { texto, alTocar }
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast__accion toast__enlace'; b.textContent = enlace.texto;
+    b.addEventListener('click', () => { quitar(); enlace.alTocar(); });
+    t.append(b);
   }
   const c = capaToasts();
   while (c.children.length) c.firstChild.remove();

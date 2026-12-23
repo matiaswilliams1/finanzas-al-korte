@@ -85,6 +85,8 @@ function renderDetalle(cont, { id } = {}) {
     ? 'Sin dato'
     : est.ganancia <= 0 ? (esVenta ? 'Sin recargo' : 'Sin intereses') : `${formatoPesos(est.ganancia)}${calcularPorcentaje({ entregado: p.entregado, arrastre: p.arrastre, totalDevolver: conPerdon.totalDevolver }) != null ? ' (' + String(calcularPorcentaje({ entregado: p.entregado, arrastre: p.arrastre, totalDevolver: conPerdon.totalDevolver })).replace('.', ',') + ' %)' : ''}`;
 
+  const soloDebia = p.importado === true && p.entregado === p.totalDevolver; // «Ya me debía»: no se sabe cuánto se le prestó ni cuánto se gana
+
   pintar(cont, html`
     <div class="pila pila--grande">
       <div class="tarjeta pila">
@@ -144,9 +146,10 @@ function renderDetalle(cont, { id } = {}) {
         ${boton('Borrar', { variante: 'texto', chico: true, icono: 'borrar', attrs: { 'data-borra': '1', 'data-accion': 'borrar' } })}
       </div>
       <div class="tarjeta p-resumen">
+        ${soloDebia ? dato('Ya te debía', formatoPesos(p.totalDevolver)) : html`
         ${dato(esVenta ? 'Precio de contado' : 'Entregado', p.porCompletar && !p.entregado ? 'Sin dato' : formatoPesos(p.entregado || 0))}
-        ${dato(esVenta ? 'Total que pagará' : 'Total a devolver', formatoPesos(p.totalDevolver))}
-        ${tv.corto
+        ${dato(esVenta ? 'Total que pagará' : 'Total a devolver', formatoPesos(p.totalDevolver))}`}
+        ${soloDebia ? '' : tv.corto
           ? dato(esVenta ? 'Recargo' : 'Ganas', tv.ganancia === null ? 'Sin dato' : tv.ganancia <= 0 ? (esVenta ? 'Sin recargo' : 'Sin intereses') : (tv.plazoDias === null || abierta ? formatoPesos(tv.ganancia) : `${formatoPesos(tv.ganancia)} en ${tv.plazoDias} ${tv.plazoDias === 1 ? 'día' : 'días'}`))
           : dato(esVenta ? 'Recargo por vender a crédito' : 'Ganancia', gananciaTexto)}
         ${abierta ? '' : dato('Valor de la cuota', formatoPesos(p.valorCuota))}
