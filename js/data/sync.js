@@ -11,14 +11,14 @@ let corriendo = null;
 let repetir = null;
 let temporizador = null;
 
-function mensaje(tipo) {
+function mensaje(tipo, faltan) {
   return {
     local: 'Solo en este aparato',
     sincronizado: 'Guardado en Google',
     pendiente: 'Falta subir a Google',
     subiendo: 'Subiendo…',
     'sin-conexion': 'Sin internet',
-    reconectar: 'Toca para guardar en Google',
+    reconectar: faltan ? 'Falta subir a Google: toca aquí' : 'Toca para conectar con Google',
     'otra-cuenta': 'Esa es otra cuenta de Google: usa la misma',
     error: 'No se pudo guardar en Google. Toca para intentar de nuevo',
     'actualizar-app': 'Actualiza la app',
@@ -27,7 +27,7 @@ function mensaje(tipo) {
 
 function fijar(tipo, extra = {}) {
   const n = store.listo() ? store.pendientes() : 0;
-  est = { ...est, ...extra, tipo, pendientes: n, mensaje: mensaje(tipo) };
+  est = { ...est, motivo: '', ...extra, tipo, pendientes: n, mensaje: mensaje(tipo, n) };
   for (const fn of [...oyentes]) {
     try { fn({ ...est }); } catch { /* un oyente roto no frena a los demás */ }
   }
@@ -98,18 +98,19 @@ async function flujo(token) {
 async function una({ interactivo = false } = {}) {
   if (esLocal() || !store.listo()) return fijar('local');
   if (navigator.onLine === false) return fijar('sin-conexion');
+  // Sin toque del usuario no se pide token: el navegador bloquearía la ventana de Google.
+  // Lo que se le dijo tras el último toque se conserva: al cerrarse esa ventana, la app vuelve a mirar sola.
+  if (!interactivo && !auth.token()) return fijar(est.tipo === 'otra-cuenta' ? 'otra-cuenta' : 'reconectar', { motivo: est.motivo });
+  const elegir = est.tipo === 'otra-cuenta';
   fijar('subiendo');
   try {
-    // Sin toque del usuario no se pide token: el navegador bloquearía la ventana de Google.
-    let t = auth.token() || (interactivo ? await auth.renovar({ interactivo }) : null);
-    if (!t) return fijar('reconectar');
     try {
-      await flujo(t);
+      await flujo(auth.token() || await auth.renovar({ elegir }));
     } catch (e) {
       if (e.status !== 401) throw e;
-      t = interactivo ? await auth.renovar({ interactivo }) : null;
-      if (!t) return fijar('reconectar');
-      await flujo(t);
+      auth.olvidarToken();
+      if (!interactivo) return fijar('reconectar');
+      await flujo(await auth.renovar());
     }
     const iso = new Date().toISOString();
     try { localStorage.setItem('finanzas-al-korte.ultimaSync', iso); } catch { /* sin almacenamiento */ }
@@ -119,7 +120,7 @@ async function una({ interactivo = false } = {}) {
     if (/versión más nueva/.test(e.message)) fijar('actualizar-app');
     else if (e.status === 0 || navigator.onLine === false) fijar('sin-conexion');
     else if (e.tipo === 'otra_cuenta') fijar('otra-cuenta');
-    else if (e.tipo) fijar('reconectar'); // error de Google al pedir permiso
+    else if (e.tipo) fijar('reconectar', { motivo: e.message }); // error de Google al pedir permiso
     else fijar('error');
   }
 }
@@ -164,4 +165,5 @@ export function iniciar() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
   fijar(navigator.onLine === false ? 'sin-conexion' : 'subiendo');
   sincronizar();
+  if (!auth.token()) auth.preparar();
 }

@@ -12,7 +12,7 @@ const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036
 /** V21: ¿el nombre es de una empresa? (por su primera palabra o por terminar en S.A.S./Ltda). */
 const pareceEmpresa = (nombre) => {
   const t = String(nombre || '').trim();
-  return PALABRAS_EMPRESA.includes(sinTildes(t.split(/\s+/)[0])) || /\b(s\.?a\.?s?\.?|ltda\.?|e\.?u\.?|cia\.?|cía\.?)$/i.test(t) || t.split(/\s+/).length > 4; // 4 palabras es lo normal en Colombia: dos nombres y dos apellidos
+  return PALABRAS_EMPRESA.includes(sinTildes(t.split(/\s+/)[0])) || /\b(s\.?a\.?s?\.?|ltda\.?|e\.?u\.?|cia\.?|cía\.?)$/i.test(t);
 };
 export function nombreSaludo(nombre, trato = '') {
   if (trato === 'empresa' || (!trato && pareceEmpresa(nombre)) || /^(la|el|los|las|mi)\s/i.test(String(nombre || '').trim())) return String(nombre || '').trim();
@@ -84,10 +84,21 @@ export function enlaceWhatsApp(telefono, texto) {
   return n ? `https://wa.me/${n}?text=${encodeURIComponent(texto || '')}` : null;
 }
 
+/** El número como se guarda (sin +57 ni 0057) y, si a un celular le faltan o le sobran números, qué decir. Un fijo pasa. */
+export function leerCelular(texto) {
+  const t = String(texto ?? '').trim();
+  const numero = t.replace(/\D/g, '').replace(/^(?:\+|00)\s*57/.test(t) ? /^(?:00)?57/ : /^57(?=3\d{9}$)/, '');
+  const mal = numero && (numero.startsWith('3') ? numero.length !== 10 : numero.length < 7);
+  return { numero, error: mal ? `Un celular tiene 10 números y este tiene ${numero.length}` : '' };
+}
+
 /** Igual, pero sin número válido abre wa.me para elegir el contacto. */
 export function enlaceWhatsAppLibre(telefono, texto) {
   return enlaceWhatsApp(telefono, texto) || `https://wa.me/?text=${encodeURIComponent(texto || '')}`;
 }
+
+/** Abre la dirección en el mapa del celular. */
+export const enlaceMapa = (direccion) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(direccion)}`;
 
 /** Datos de contacto de una fila de cobro: siempre trae WhatsApp (libre si no hay número válido); tel solo si lo hay. */
 export function contactoCobro(telefono, texto, clienteId = null) {
@@ -181,9 +192,19 @@ export function moverEnRuta(lista, desde, hasta) {
   return out;
 }
 
+/** «Cra 45 #12-30, Boston» → «boston»: lo que va después del último número o, si no hay nada, antes de la calle. */
+export function barrioDe(direccion) {
+  const t = normalizarNombre(direccion || '').replace(/[.,;]/g, ' ').replace(/\bbarrio\b/g, ' ')
+    // El apartamento y las señas no son el barrio: «Laureles apto 5», «Boston, al lado de la tienda».
+    .replace(/\b(?:(?:apto|apt|apartamento|piso|casa|interior|int|torre|bloque|local|oficina|etapa)\s*#?\s*\d+[a-z]?|(?:\d+\w*|primer|segundo|tercer|cuarto|quinto)\s+piso)\b/g, ' ')
+    .replace(/(\S)\s+(?:al lado|al frente|frente a|diagonal al?|cerca|detras|junto a|encima|esquina)\b.*$/, '$1').replace(/\s+/g, ' ').trim();
+  return t.replace(/^.*\d\S*/, '').trim()
+    || t.replace(/\b(calle|cll?|carrera|cra|kra?|cr|diagonal|diag|dg|transversal|transv|tv|avenida|av|manzana|mz)\b.*$/, '').trim() || t;
+}
+
 /** Junta los del mismo barrio sin cambiar el orden entre ellos; los sin barrio van al final. */
 export function agruparPorBarrio(lista) {
-  const k = (x) => normalizarNombre(x.barrio || '');
+  const k = (x) => barrioDe(x.barrio);
   return [...lista].sort((a, b) => !k(a) - !k(b) || k(a).localeCompare(k(b), 'es'));
 }
 
@@ -412,5 +433,6 @@ function lineaEstado(datos, i, hoyF, u) {
   const n = pr.abierto === true || pr.fiado === true ? 0 : cuotasQueDebe(est);
   const cuotas = n > 0 ? ` ${u ? 'Debe' : 'Debes'} ${n} cuota${plural(n)} (${formatoPesos(est.aCobrarHoy)}${conRecargo(est.moraPendiente)}).` : '';
   const que = pr.importado ? 'Deuda anterior' : `${i.texto} del ${formatoCorto(pr.fechaInicio)}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
-  return `• ${que}: ${pr.importado && !abonado ? '' : `${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, `}restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
+  const cambios = `${est.moraCausada > 0 ? `recargo por atraso ${formatoPesos(est.moraCausada)}, ` : ''}${est.descontado > 0 ? `descuento ${formatoPesos(est.descontado)}, ` : ''}`; // sin esto, lo que resta no se entendería
+  return `• ${que}: ${pr.importado && !abonado ? '' : `${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, `}${cambios}restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
 }

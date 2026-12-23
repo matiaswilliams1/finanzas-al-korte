@@ -1,5 +1,6 @@
 // Ayudantes de interfaz. Todo texto del usuario pasa por html`` (escapa).
 import { revisarPesos, formatoMiles, formatoPesos, formatearEnVivo } from '../core/dinero.js';
+import { retroceder, enTurno, reemplazar, alCambiarRuta } from './router.js';
 
 // ---------- Seguridad ----------
 class HtmlSeguro {
@@ -31,6 +32,14 @@ export function crudo(s) { return new HtmlSeguro(String(s)); }
 export function montar(el, contenido) {
   el.innerHTML = contenido instanceof HtmlSeguro ? contenido.s : esc(contenido);
   activarCamposDinero(el);
+}
+
+/** Igual, pero si ya muestra lo mismo no lo toca. Al salir de un campo se vuelve a calcular: cambiar en ese momento el botón que se está tocando pierde el toque. */
+const puesto = new WeakMap();
+export function montarSiCambia(el, contenido) {
+  if (puesto.get(el) === contenido.s) return;
+  puesto.set(el, contenido.s);
+  montar(el, contenido);
 }
 
 // Atributos extra: { 'data-accion': 'x', disabled: true }. Ignora nombres raros y onXxx.
@@ -73,18 +82,36 @@ function capaToasts() {
   return c;
 }
 
-// Al marcar algo, la lista puede subir y un segundo toque en el mismo sitio caería sobre otra persona: ese toque no cuenta.
+// Al marcar algo, la lista puede subir y el segundo toque de un doble toque caería sobre otra persona: ese no cuenta.
+// Más tarde sí: es la persona marcando al siguiente de la lista, que quedó en el mismo sitio.
 let ultimoToque = null;
 export function toqueRepetido(ev, ahora = Date.now()) {
   if (!ev?.detail) return false; // teclado o lector de pantalla: no hay sitio
-  const y = window.scrollY, u = ultimoToque;
-  const rep = !!u && ahora - u.t < 2500 && Math.abs(y - u.y) < 20 && Math.hypot(ev.clientX - u.cx, ev.clientY - u.cy) < 48;
-  ultimoToque = rep ? null : { t: ahora, y, cx: ev.clientX, cy: ev.clientY };
-  if (rep) toast('Acabas de tocar aquí. Si es otro cobro o pago, toca otra vez', { duracion: 4000 });
+  const u = ultimoToque;
+  const rep = !!u && ahora - u.t < 700 && Math.hypot(ev.clientX - u.cx, ev.clientY - u.cy) < 48;
+  if (!rep) ultimoToque = { t: ahora, cx: ev.clientX, cy: ev.clientY };
   return rep;
 }
 
+// El segundo toque de un doble toque caería en lo que acaba de aparecer ahí: «Abonó» tocado dos veces guardaba el abono sin mostrar la ventana.
+// No cuenta si cae en el mismo sitio, sobre otra cosa y con la pantalla recién cambiada.
+let tocado = null, cambio = 0;
+const algoCambio = () => { cambio = Date.now(); };
+alCambiarRuta(algoCambio);
+document.addEventListener('click', (ev) => {
+  if (!ev.detail) return; // teclado
+  const u = tocado, t = Date.now(), en = ev.target.closest?.('button, a, summary') || ev.target;
+  tocado = { t, en, x: ev.clientX, y: ev.clientY };
+  if (!u || cambio < u.t || t - u.t > 450 || en === u.en || Math.hypot(ev.clientX - u.x, ev.clientY - u.y) > 48) return;
+  ev.preventDefault(); ev.stopImmediatePropagation();
+}, true);
+
 let ultimoAviso = null;
+// Al correr la lista con el dedo se quita: si no, taparía los botones de otra persona y «Deshacer» quedaría donde iba «Abonó».
+let desde = null;
+document.addEventListener('touchstart', () => { desde = null; }, { passive: true, capture: true });
+document.addEventListener('touchmove', () => { desde ??= window.scrollY; }, { passive: true, capture: true });
+window.addEventListener('scroll', () => { if (desde !== null && Math.abs(window.scrollY - desde) > 80) ultimoAviso?.quitar(); }, { passive: true });
 export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace, fijo = false } = {}) {
   // Uno solo a la vez: el nuevo reemplaza al viejo, salvo que el viejo (recién salido) traiga «Deshacer» y el nuevo no traiga botón.
   const u = ultimoAviso;
@@ -96,40 +123,59 @@ export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace,
   txt.textContent = mensaje;
   t.append(txt);
   let cerrado = false;
+  const nacio = Date.now();
   const quitar = () => {
     if (cerrado) return; cerrado = true;
     if (ultimoAviso?.nodo === t) ultimoAviso = null; // ya tocado o vencido: no frena al siguiente
     t.remove();
   };
-  if (accion) {
+  const agregar = (clase, texto, alTocar) => {
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'toast__accion'; b.textContent = accion.texto;
-    b.addEventListener('click', () => { quitar(); accion.alTocar?.(); });
+    b.type = 'button'; b.className = clase; b.textContent = texto;
+    // El aviso sale donde estaba «Guardar»: el segundo toque de un doble toque no cuenta.
+    b.addEventListener('click', () => { if (Date.now() - nacio < 600) return; quitar(); alTocar?.(); });
     t.append(b);
-  }
-  if (enlace) { // va después de «Deshacer»: { texto, alTocar }
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'toast__accion toast__enlace'; b.textContent = enlace.texto;
-    b.addEventListener('click', () => { quitar(); enlace.alTocar(); });
-    t.append(b);
-  }
+    return b;
+  };
+  if (accion || enlace) agregar('toast__cerrar', '×').setAttribute('aria-label', 'Quitar este aviso');
+  if (accion) agregar('toast__accion', accion.texto, accion.alTocar);
+  if (enlace) agregar('toast__accion toast__enlace', enlace.texto, enlace.alTocar); // va después de «Deshacer»: { texto, alTocar }
   const c = capaToasts();
   while (c.children.length) c.firstChild.remove();
   c.append(t);
-  ultimoAviso = { nodo: t, t: Date.now(), fijo, deshacer: accion?.texto === 'Deshacer' };
+  document.documentElement?.style?.setProperty?.('--aviso', `${t.offsetHeight || 64}px`); // una ventana abierta le deja ese espacio: si no, le taparía la «✕»
+  ultimoAviso = { nodo: t, t: nacio, fijo, deshacer: accion?.texto === 'Deshacer', quitar };
   setTimeout(quitar, enlace ? Math.max(duracion, 12000) : accion ? Math.max(duracion, 8000) : duracion);
 }
 
 // ---------- Hojas ----------
 let hojasAbiertas = 0;
-let esperandoAtras = false;
 let contadorHoja = 0;
 const cierresPorHash = new Set();
 
-window.addEventListener('popstate', () => { esperandoAtras = false; });
-// Se recargó con una ventana abierta: se quitan sus pasos del historial para que «atrás» no quede muerto.
-if (globalThis.history?.state?.hoja) { esperandoAtras = true; history.go(-(history.state.nivel || 1)); }
+// El puesto de una ventana que ya no está (se recargó con ella abierta, o se cambió de pantalla sin cerrarla) sería un «atrás» muerto: se salta.
+const saltarSobrante = () => enTurno(() => { if (history.state?.hoja && !hojasAbiertas) retroceder(); });
+window.addEventListener('popstate', () => setTimeout(saltarSobrante, 0));
+if (globalThis.history?.state?.hoja) saltarSobrante();
 window.addEventListener('hashchange', () => { for (const f of [...cierresPorHash]) f(); });
+
+// iPhone no encoge la página al abrir el teclado: lo pone encima y tapa «Guardar». Aquí se mide cuánto tapa y css/base.css sube la ventana.
+const vista = globalThis.visualViewport;
+if (vista?.addEventListener) {
+  let antes = '';
+  const medir = () => {
+    const tapa = vista.scale > 1.1 ? 0 : Math.round(innerHeight - vista.height - vista.offsetTop);
+    const teclado = tapa > 80 ? tapa : 0, corrida = teclado ? Math.round(vista.offsetTop) : 0;
+    if (antes === `${teclado} ${corrida}`) return;
+    antes = `${teclado} ${corrida}`;
+    document.documentElement.style.setProperty('--teclado', `${teclado}px`);
+    document.documentElement.style.setProperty('--corrida', `${corrida}px`);
+    const campo = document.activeElement;
+    if (teclado && campo?.closest?.('.hoja__cuerpo')) requestAnimationFrame(() => campo.scrollIntoView({ block: 'nearest' }));
+  };
+  vista.addEventListener('resize', medir);
+  vista.addEventListener('scroll', medir);
+}
 
 // Las filas que hacen de botón se abren también con Enter y Espacio.
 document.addEventListener('keydown', (ev) => {
@@ -164,25 +210,27 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
   hoja.append(cabeza, cuerpo);
   fondo.append(hoja);
   if (contenido !== undefined) montar(cuerpo, contenido);
+  if (ultimoAviso && Date.now() - ultimoAviso.t > 1000) ultimoAviso.quitar(); // ya está en otra cosa
 
-  let empujada = false;
+  // Su puesto en el historial, para que «atrás» la cierre. Si viene un «atrás» en camino, se pone cuando llegue.
+  let empujada = false, cerrando = false;
   const hashAlAbrir = globalThis.location?.hash;
-  if (!esperandoAtras) {
-    try { history.pushState({ hoja: idHoja, nivel: hojasAbiertas + 1 }, ''); empujada = true; } catch { /* sin historial: se cierra igual */ }
-  }
+  const empujar = () => { try { history.pushState({ hoja: idHoja, pos: history.state?.pos || 0 }, ''); empujada = true; } catch { /* sin historial: se cierra igual */ } };
+  enTurno(() => { if (!cerrando) empujar(); });
   hojasAbiertas++;
   document.body.classList.add('hoja-abierta');
   document.body.append(fondo);
+  algoCambio();
 
   let resolver;
   const cerrada = new Promise((r) => { resolver = r; });
-  let cerrando = false;
 
   function limpiar() {
     document.removeEventListener('keydown', teclas, true);
     window.removeEventListener('popstate', alAtras);
     cierresPorHash.delete(cerrarSinHistorial);
     fondo.remove();
+    algoCambio();
     hojasAbiertas = Math.max(0, hojasAbiertas - 1);
     if (!hojasAbiertas) document.body.classList.remove('hoja-abierta');
     if (previo && previo.isConnected) { try { previo.focus({ preventScroll: true }); } catch { /* nada */ } }
@@ -191,7 +239,7 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
   function cerrar() {
     if (cerrando) return; cerrando = true;
     limpiar();
-    if (empujada) { esperandoAtras = true; history.back(); }
+    if (empujada) retroceder();
   }
   function cerrarSinHistorial() { if (cerrando) return; cerrando = true; empujada = false; limpiar(); }
   // Solo cuenta lo que la persona toca (isTrusted): los valores puestos por el código no.
@@ -205,15 +253,13 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
     if (preguntando) return; preguntando = true;
     const si = await confirmar({ titulo: '¿Cerrar sin guardar?', aceptar: 'Cerrar sin guardar', cancelar: 'Seguir escribiendo', peligro: true });
     preguntando = false;
-    if (!si) return;
-    // La pregunta aún está volviendo en el historial: se espera para no pisar los dos «atrás».
-    if (esperandoAtras) window.addEventListener('popstate', () => cerrar(), { once: true }); else cerrar();
+    if (si) cerrar();
   }
   function alAtras() {
     if (cerrando || !empujada) return;
     if (idHoja <= (history.state?.hoja ?? 0)) return;
     // Si cambió la dirección no fue «atrás» sino un enlace: no se pregunta ni se vuelve a empujar el paso.
-    if (escrito && globalThis.location?.hash === hashAlAbrir) { history.pushState({ hoja: idHoja, nivel: hojasAbiertas }, ''); preguntarCierre(); return; }
+    if (escrito && globalThis.location?.hash === hashAlAbrir) { empujar(); preguntarCierre(); return; }
     cerrando = true; empujada = false; limpiar();
   }
   function teclas(ev) {
@@ -247,10 +293,9 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
     const a = e.target instanceof Element ? e.target.closest('a[href^="#/"]') : null;
     if (!a || a.target || e.defaultPrevented || !empujada || cerrando) return;
     e.preventDefault();
-    const irA = () => location.replace(a.getAttribute('href'));
-    if (!escrito) { irA(); return; }
-    if (!await confirmar({ titulo: '¿Cerrar sin guardar?', aceptar: 'Cerrar sin guardar', cancelar: 'Seguir escribiendo', peligro: true })) return;
-    if (esperandoAtras) window.addEventListener('popstate', irA, { once: true }); else irA();
+    const destino = a.getAttribute('href');
+    if (escrito && !await confirmar({ titulo: '¿Cerrar sin guardar?', aceptar: 'Cerrar sin guardar', cancelar: 'Seguir escribiendo', peligro: true })) return;
+    if (destino === location.hash) cerrar(); else enTurno(() => reemplazar(destino));
   });
 
   // T15: el primer campo de escribir queda listo en todos los anchos (en el celular abre el teclado).

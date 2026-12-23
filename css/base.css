@@ -26,12 +26,13 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; background: var(--fondo); }
+html { -webkit-text-size-adjust: 100%; background: var(--fondo); touch-action: manipulation; } /* dos toques seguidos son dos toques, no un zoom */
 body {
   margin: 0; font-family: var(--fuente); font-size: var(--t-m); line-height: 1.45; color: var(--texto); background: var(--fondo);
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 h1, h2, h3, p { margin: 0; }
+h1, h2, h3, p, a.negrita, .campo__etiqueta { overflow-wrap: anywhere; } /* un nombre o un enlace sin espacios no ensancha la pantalla */
 h1, h2 { font-weight: 700; line-height: 1.2; letter-spacing: -.01em; }
 h1 { font-size: var(--t-xl); }
 h2 { font-size: var(--t-l); }
@@ -70,8 +71,10 @@ img, svg { display: block; max-width: 100%; }
 
 /* Firma: fija en la esquina de abajo, en todas las pantallas. Las ventanas la tapan. */
 .firma { position: fixed; left: 0; right: 0; bottom: 0; z-index: 29; margin: 0; padding: 4px var(--e-4) calc(5px + var(--seg-abajo)); text-align: right; font-size: 11.5px; line-height: 15px; color: var(--texto-2); background: var(--fondo); pointer-events: none; }
+@media (max-height: 420px) { :root { --firma-alto: 0px; } .firma { display: none; } } /* celular acostado: el poco alto es para lo que se está haciendo */
 
 #vista { padding-bottom: calc(var(--nav-alto) + var(--seg-abajo) + var(--e-5)); outline: none; }
+body:has(.toast) #vista { padding-bottom: calc(var(--nav-alto) + var(--seg-abajo) + var(--e-5) + var(--aviso, 64px)); } /* lo que quede debajo del aviso se puede subir */
 .sin-shell .barra, .sin-shell .nav, [data-pantalla="guia"] :is(.nav, .pestanas, .n-boton-ajustes), [data-pantalla="ajustes"] .nav, [data-pantalla="importar"] .nav { display: none; }
 .sin-shell #vista, [data-pantalla="guia"] #vista { padding-bottom: calc(var(--seg-abajo) + var(--firma-alto) + var(--e-2)); }
 
@@ -195,6 +198,8 @@ textarea.campo__control { min-height: 88px; resize: vertical; }
   .pill__corto { display: inline; }
   .pill__corto:empty { display: none; }
 }
+/* Celular pequeño, en una pantalla con título: solo el punto, para que el título no se parta. */
+@media (max-width: 392px) { .barra__titulo:not(:empty) ~ .pill .pill__corto { display: none; } }
 
 .detalles summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--e-2); font-weight: 600; font-size: var(--t-s); min-height: 44px; color: var(--azul); }
 .detalles summary::-webkit-details-marker { display: none; }
@@ -209,29 +214,32 @@ textarea.campo__control { min-height: 88px; resize: vertical; }
 .tabla td { padding: var(--e-2) var(--e-3); border-bottom: 1px solid var(--borde); vertical-align: middle; }
 
 /* ---------- Ventana ---------- */
-.hoja__fondo { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-end; justify-content: center; background: rgba(11,12,14,.55); }
-.hoja { position: relative; width: 100%; max-width: 560px; max-height: 94dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--fondo); border-radius: 20px 20px 0 0; box-shadow: var(--sombra-2); padding-bottom: var(--seg-abajo); outline: none; }
+.hoja__fondo { position: fixed; inset: var(--corrida, 0px) 0 var(--teclado, 0px); z-index: 60; display: flex; align-items: flex-end; justify-content: center; background: rgba(11,12,14,.55); }
+.hoja { position: relative; width: 100%; max-width: 560px; max-height: min(94dvh, 100%); display: flex; flex-direction: column; overflow: hidden; background: var(--fondo); border-radius: 20px 20px 0 0; box-shadow: var(--sombra-2); padding-bottom: var(--seg-abajo); outline: none; }
 .hoja--ancho { max-width: 760px; }
 .hoja__cabeza { display: flex; align-items: center; justify-content: space-between; gap: var(--e-3); padding: 8px var(--e-2) 8px var(--e-4); background: var(--superficie); border-bottom: 1px solid var(--borde); }
 .hoja__cabeza .btn { color: var(--texto); }
 .hoja__cuerpo { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: var(--e-4); display: flex; flex-direction: column; gap: var(--e-4); overscroll-behavior: contain; }
-.hoja__pie { position: sticky; bottom: calc(-1 * var(--e-4)); z-index: 1; display: flex; gap: var(--e-3); padding: var(--e-3) 0; margin-bottom: calc(-1 * var(--e-3)); background: var(--fondo); }
+.hoja__pie { position: sticky; bottom: calc(-1 * var(--e-4)); z-index: 1; display: flex; gap: var(--e-3); padding: var(--e-3) 0; margin-bottom: calc(-1 * var(--e-3)); background: var(--fondo); box-shadow: 0 0 0 2px var(--fondo); }
 .hoja__pie > * { flex: 1; }
 .hoja-abierta { overflow: hidden; }
-@media (min-width: 768px) { .hoja__fondo { align-items: center; padding: var(--e-5); } .hoja { max-height: 88dvh; padding-bottom: 0; border-radius: 20px; } }
+@media (min-width: 768px) { .hoja__fondo { align-items: center; padding: var(--e-5); } .hoja { max-height: min(88dvh, 100%); padding-bottom: 0; border-radius: 20px; } }
 
 /* ---------- Avisos ---------- */
-/* Arriba: abajo taparían «Abonó» del siguiente cliente y «Guardar». */
-.toasts { position: fixed; z-index: 90; left: 0; right: 0; top: calc(var(--seg-arriba) + var(--e-2)); display: flex; flex-direction: column; align-items: center; gap: var(--e-2); pointer-events: none; padding: 0 var(--e-4); }
-.toast { pointer-events: none; display: flex; align-items: center; gap: var(--e-3); width: 100%; max-width: 480px; padding: 10px var(--e-4); background: #24272D; color: #fff; border-radius: var(--r-l); box-shadow: var(--sombra-2), 0 0 0 1px rgba(255,255,255,.18); font-size: 15px; font-weight: 600; }
-.toast > :not(.toast__accion) { flex: 1; }
+/* Abajo, sobre «+ Anotar»: arriba tapaban la flecha ‹, las pestañas y el engranaje. Con una ventana abierta van arriba, para no tapar «Guardar». */
+.toasts { position: fixed; z-index: 90; left: 0; right: 0; bottom: calc(max(var(--nav-alto) + var(--seg-abajo), var(--teclado, 0px)) + var(--e-2)); display: flex; flex-direction: column; align-items: center; gap: var(--e-2); pointer-events: none; padding: 0 var(--e-4); }
+.hoja-abierta .toasts { bottom: auto; top: calc(var(--corrida, 0px) + var(--seg-arriba) + var(--e-2)); }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: var(--e-3); width: 100%; max-width: 480px; padding: 10px var(--e-4); background: #24272D; color: #fff; border-radius: var(--r-l); box-shadow: var(--sombra-2), 0 0 0 1px rgba(255,255,255,.18); font-size: 15px; font-weight: 600; }
+.toast > span { flex: 1; }
+.toast__cerrar { flex: none; order: 1; width: 44px; height: 44px; margin: -4px -12px -4px -8px; padding: 0; background: none; border: 0; color: inherit; font-size: 28px; line-height: 1; }
 .hoja-abierta .toast:not(:last-child) { display: none; }
-.hoja-abierta .toast:has(.toast__accion) > :not(.toast__accion) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hoja-abierta .toast:has(.toast__accion) > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .toast--fin { flex-wrap: wrap; font-size: 18px; line-height: 1.25; }
 .toast--error { background: var(--peligro); }
 .toast__accion { flex: 0 0 auto; pointer-events: auto; min-height: 44px; min-width: 44px; background: transparent; color: #fff; border: 1.5px solid rgba(255,255,255,.7); border-radius: 12px; padding: 6px 14px; font-weight: 700; font-size: 15px; }
 .toast:has(.toast__enlace) { flex-wrap: wrap; justify-content: flex-end; }
-.toast:has(.toast__enlace) > :not(.toast__accion) { flex: 1 1 100%; }
+.toast:has(.toast__enlace) > span { flex: 1 1 calc(100% - 60px); }
+.toast:has(.toast__enlace) > .toast__cerrar { order: 0; }
 .toast__enlace { display: inline-flex; flex: 1; align-items: center; justify-content: center; text-align: center; line-height: 1.2; background: #fff; color: var(--texto); }
 
 /* ---------- Entrada: toda en negro, con el logo grande ---------- */

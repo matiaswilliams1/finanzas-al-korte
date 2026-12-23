@@ -1,14 +1,96 @@
-// La copia de los datos en un archivo, y cuántos días lleva algo sin guardarse fuera del aparato.
+// Que nada se pierda: guardar y recuperar la copia en un archivo, subir a Google, y cuántos días lleva algo sin guardarse fuera del aparato.
 import * as store from '../data/store.js';
-import { toast } from '../ui/ui.js';
+import * as sync from '../data/sync.js';
+import * as auth from '../data/auth.js';
+import { ir } from '../ui/router.js';
+import { html, montar, delegar, boton, abrirHoja, toast, $, recargar } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
-import { diasEntre, hoy } from '../core/fechas.js';
+import { diasEntre, formatoFecha, hoy } from '../core/fechas.js';
 import { FECHA_FABRICA } from '../data/esquema.js';
 
-export function guardarCopia() {
-  descargarArchivo(`finanzas-al-korte-copia-${hoy()}.json`, JSON.stringify(store.exportarCopia()), 'application/json');
+/** Guarda la copia en un archivo. `false` si la persona lo canceló: quien la pidió no debe borrar nada. */
+export async function guardarCopia() {
+  const donde = await descargarArchivo(`finanzas-al-korte-copia-${hoy()}.json`, JSON.stringify(store.exportarCopia()), 'application/json');
+  if (!donde) { toast('No se guardó la copia', { tipo: 'error' }); return false; }
   localStorage.setItem('finanzas-al-korte.copia', new Date().toISOString());
-  toast('Copia guardada en tus descargas', { tipo: 'ok' });
+  toast(donde === 'compartir' ? 'Copia guardada' : 'Copia guardada en tus descargas', { tipo: 'ok' });
+  return true;
+}
+
+/** «Copia del 23 dic: 8 clientes, 7 deudas y 5 productos»: para saber cuál archivo se escogió. */
+export function queTrae(copia, hoyF = hoy()) {
+  const vivos = (col) => (copia.colecciones[col] || []).filter((r) => !r.deleted);
+  const partes = [
+    [vivos('clientes').length, 'cliente', 'clientes'],
+    [vivos('prestamos').filter((p) => p.estado === 'activo').length, 'deuda', 'deudas'],
+    [vivos('productos').length, 'producto', 'productos'],
+  ].filter(([n]) => n).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`);
+  const cosas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+  const t = new Date(copia.actualizado || NaN);
+  return `Copia${Number.isNaN(t.getTime()) ? '' : ` del ${formatoFecha(hoy(t), hoyF)}`}${cosas ? `: ${cosas}` : ''}`;
+}
+
+// La copia trae algo que aquí se borró o cambió: se pregunta, y «volver» se confirma en la misma ventana.
+async function preguntarComoCargar({ cambios, fotos }, que) {
+  let modo = null;
+  const { cerrada } = abrirHoja({
+    titulo: 'Recuperar una copia',
+    contenido: html`<div class="pila" data-paso>
+      <p class="negrita">${que}.</p>
+      <p class="texto-2">Trae cosas que aquí borraste o cambiaste después. ¿Qué hacemos?</p>
+      ${boton('Agregar lo que falta', { bloque: true, attrs: { 'data-modo': 'agregar' } })}
+      <p class="campo__ayuda">No se borra nada. Lo que borraste o cambiaste se queda como está hoy.</p>
+      ${boton('Volver a como estaba en esta copia', { variante: 'secundario', bloque: true, attrs: { 'data-modo': 'volver' } })}
+      <p class="campo__ayuda">Lo que hiciste después de la copia se pierde.</p>
+    </div>`,
+    alAbrir: (el, cerrar) => delegar(el, 'click', '[data-modo]', (ev, b) => {
+      if (b.dataset.modo === 'volver') {
+        montar($('[data-paso]', el), html`
+          <p><strong>${cambios === 1 ? 'Cambia 1 cosa' : `Cambian ${cambios} cosas`}.</strong> Todo queda como en la copia: lo creado después se borra y lo borrado vuelve.</p>
+          ${fotos ? html`<p class="texto-2">Ojo: ${fotos === 1 ? 'se pierde 1 foto' : `se pierden ${fotos} fotos`} de clientes o productos creados después.</p>` : ''}
+          <p class="texto-2">Antes se guarda una copia de cómo está hoy.</p>
+          ${boton('Sí, volver a la copia', { variante: 'peligro', bloque: true, attrs: { 'data-modo': 'confirmar-volver' } })}
+          ${boton('Cancelar', { variante: 'texto', bloque: true, attrs: { 'data-cerrar': true } })}`);
+        return;
+      }
+      modo = b.dataset.modo === 'agregar' ? 'agregar' : 'volver';
+      cerrar();
+    }),
+  });
+  await cerrada;
+  return modo;
+}
+
+/** Carga el archivo escogido. `true` si quedó cargado. */
+export async function recuperar(archivo) {
+  let copia, comparada;
+  try { copia = JSON.parse(await archivo.text()); } catch { toast('No se pudo leer: está dañado o no es una copia. No se cambió nada', { tipo: 'error', duracion: 8000 }); return false; }
+  try { comparada = store.compararCopia(copia); } catch (e) { toast(e.message, { tipo: 'error', duracion: 8000 }); return false; }
+  const que = queTrae(copia);
+  // Aparato nuevo o recién «Borrar todo»: la persona quiere la copia completa, no hay nada que preguntar ni que guardar antes.
+  const modo = !comparada.traeViejo ? 'agregar' : comparada.vacia ? 'todo' : await preguntarComoCargar(comparada, que);
+  if (!modo || (modo === 'volver' && !(await guardarCopia()))) return false;
+  if (modo === 'agregar' && !(await store.importarCopia(copia)).nuevos) toast('No faltaba nada: todo sigue como está', { tipo: 'ok', duracion: 6000 });
+  else {
+    if (modo !== 'agregar') await store.volverACopia(copia);
+    toast(`Listo. ${que}`, { tipo: 'ok', duracion: 7000 });
+  }
+  ir('inicio', {}, { reemplaza: true });
+  return true;
+}
+
+/** El toque en «Subir a Google» o «Conectar»: siempre dice en qué quedó. */
+export async function subirAGoogle() {
+  const { tipo, motivo } = await sync.sincronizar({ interactivo: true });
+  if (tipo === 'actualizar-app') { toast('Hay una versión nueva de la app', { duracion: 9000, accion: { texto: 'Actualizar', alTocar: recargar } }); return; }
+  const [texto, clase] = {
+    sincronizado: ['Guardado en Google', 'ok'],
+    pendiente: ['Subiendo lo último a Google…', 'info'],
+    'sin-conexion': ['Sin internet. Todo queda en este aparato y sube cuando vuelva', 'info'],
+    'otra-cuenta': [`Estos datos son de ${auth.sesionGuardada()?.email}. Toca otra vez y escoge esa cuenta`, 'error'],
+    reconectar: [motivo || 'No se completó la entrada con Google. Toca otra vez', 'error'],
+  }[tipo] || ['No se pudo guardar en Google. Todo sigue en este aparato: intenta más tarde', 'error'];
+  toast(texto, { tipo: clase, duracion: 6000 });
 }
 
 /** Días que lleva lo más viejo sin guardarse fuera del aparato: en una copia o, con cuenta de Google, en Drive. */

@@ -3,22 +3,26 @@ import { registrarPantalla, ir, repintar } from '../ui/router.js';
 import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
-import { estadoGuia } from '../data/esquema.js';
+import { estadoGuia, modulosEfectivos } from '../data/esquema.js';
 import { hoy, formatoCorto } from '../core/fechas.js';
 import { formatoPesos as $p } from '../core/dinero.js';
 import { capitalTotal, saldosCuentas } from '../core/capital.js';
-import { quienMeDebe } from '../core/clientes.js';
+import { quienMeDebe, clientesEnRuta, ordenarPorRuta, enlaceMapa } from '../core/clientes.js';
+import { textoPromesa } from '../core/promesa.js';
+import { todosLosMovimientos } from '../core/movimientos.js';
 import { estadoPrestamo, cuotasQueDebe } from '../core/prestamos.js';
 import { valorInventario } from '../core/inventario.js';
 import { abrirFormCuenta, iniciales, avatarCuenta } from './cuentas.js';
 import { abrirCierre } from './cierre.js';
-import { guardarCopia, diasSinGuardar } from './copia.js';
+import { guardarCopia, diasSinGuardar, subirAGoogle } from './copia.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { abrirAbono, noPago } from './prestamo-acciones.js';
-import { avisoPasos } from './pasos.js';
+import { avisoPasos, instalar } from './pasos.js';
+import { abrirOrdenarRuta } from './ruta.js';
 
 const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let busqueda = '';
+let abiertaAntes = null; // cómo estaba «los que no deben» antes de buscar
 
 // Cada cuenta por aparte y la cartera: salen de las mismas cuentas que el total, así que siempre suman exacto.
 export function filasCapital(datos, hoyF) {
@@ -37,9 +41,9 @@ export function abonosDeHoy(datos, hoyF, clienteId = null) {
   return datos.pagos.filter((g) => !g.deleted && g.tipo === 'pago' && g.fecha === hoyF && suyos.has(g.prestamoId)).reduce((s, g) => s + g.valor, 0);
 }
 
-// Lo que se le puede cobrar hoy: lo vencido más la cuota de hoy, sin contar a quien ya dijo que no.
-export function cobroDeHoy(datos, persona, hoyF) {
-  const r = { ids: [], valor: 0, cuotas: 0 };
+// Lo que se le puede cobrar hoy: lo vencido más la cuota de hoy, sin contar a quien ya dijo que no (salvo `conNo`).
+export function cobroDeHoy(datos, persona, hoyF, conNo = false) {
+  const r = { ids: [], valor: 0, cuotas: 0, recargo: 0 };
   let sinCuotas = false;
   for (const i of persona.items) {
     const p = datos.prestamos.find((x) => x.id === i.id);
@@ -47,23 +51,28 @@ export function cobroDeHoy(datos, persona, hoyF) {
     const est = estadoPrestamo(p, datos.pagos, hoyF);
     const abierto = p.abierto || p.fiado;
     const toca = abierto ? !!p.fechaCobro && p.fechaCobro <= hoyF : est.aCobrarHoy > 0;
-    if (!toca || est.marcaHoy?.tipo === 'nopago') continue;
+    if (!toca || (!conNo && est.marcaHoy?.tipo === 'nopago')) continue;
     r.ids.push(p.id);
     r.valor += abierto ? est.saldo : est.aCobrarHoy;
-    if (abierto) sinCuotas = true; else r.cuotas += cuotasQueDebe(est);
+    if (abierto) sinCuotas = true; else { r.cuotas += cuotasQueDebe(est); r.recargo += est.moraPendiente; }
   }
   if (sinCuotas) r.cuotas = 0; // mezclado con un fiado, «debe N cuotas» no explicaría el valor
   return r;
 }
 
+const masRecargo = (v) => (v > 0 ? ' y recargo' : ''); // «Debe 2 cuotas · $1.800.000» no cuadraría con el valor de las cuotas
+
 // La línea corta de cada deudor: [lo que abonó hoy, lo que sigue].
 export function lineaCliente(datos, persona, hoyF, cobro = cobroDeHoy(datos, persona, hoyF)) {
-  if (persona.items.some((i) => i.noPagoHoy)) return ['', 'No abonó hoy'];
   const abono = abonosDeHoy(datos, hoyF, persona.clienteId);
   const antes = abono > 0 ? `✓ Abonó hoy ${$p(abono)}` : '';
+  if (persona.items.some((i) => i.noPagoHoy)) {
+    const { cuotas: n, valor, recargo } = cobroDeHoy(datos, persona, hoyF, true);
+    return [antes, `No abonó hoy · debe ${n > 0 ? `${n} cuota${n === 1 ? '' : 's'}${masRecargo(recargo)} · ` : ''}${$p(valor)}`];
+  }
   if (persona.diasAtraso > 0) {
     const n = cobro.cuotas, dias = persona.diasAtraso;
-    const debe = n > 0 ? `Debe ${n} cuota${n === 1 ? '' : 's'}` : `Atrasado ${dias} día${dias === 1 ? '' : 's'}`;
+    const debe = n > 0 ? `Debe ${n} cuota${n === 1 ? '' : 's'}${masRecargo(cobro.recargo)}` : `Atrasado ${dias} día${dias === 1 ? '' : 's'}`;
     return [antes, `${debe}${cobro.valor > 0 ? ` · ${$p(cobro.valor)}` : ''}`];
   }
   if (cobro.valor > 0) return [antes, antes ? `faltan ${$p(cobro.valor)}` : `Le toca hoy · ${$p(cobro.valor)}`];
@@ -78,8 +87,13 @@ export function fraseDelDia(datos, cobros, hoyF) {
   const valor = faltan.reduce((s, c) => s + c.valor, 0);
   const entro = abonosDeHoy(datos, hoyF);
   const a = `${$p(valor)} a ${faltan.length} ${faltan.length === 1 ? 'persona' : 'personas'}`;
-  if (faltan.length) return entro > 0 ? `Hoy recogiste ${$p(entro)}. Te falta cobrar ${a}` : `Hoy te toca cobrar ${a}`;
-  return entro > 0 ? `¡Listo lo de hoy! Recogiste ${$p(entro)}` : 'Hoy no te queda nadie por cobrar';
+  if (faltan.length) return entro > 0 ? `Hoy te abonaron ${$p(entro)}. Te falta cobrar ${a}` : `Hoy te toca cobrar ${a}`;
+  return entro > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(entro)}` : 'Hoy no te queda nadie por cobrar';
+}
+
+// Primero a quienes toca cobrar hoy; dentro de cada grupo, la ruta guardada. Quien no está en ella conserva su orden, al final.
+export function ordenDeCobro(filas, rutaOrden) {
+  return ordenarPorRuta(filas, rutaOrden, (f) => f.p.clienteId, () => '').sort((a, b) => !!b.cobro.ids.length - !!a.cobro.ids.length);
 }
 
 function tarjetaCapital(d, h) {
@@ -87,13 +101,13 @@ function tarjetaCapital(d, h) {
   const fila = ({ cuenta, nombre, valor }) => {
     const falta = cuenta?.saldoPorPoner && valor <= 0;
     const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono('clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
-    return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<div class="capital__fila">${dentro}</div>`;
+    return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<button type="button" class="capital__fila" data-accion="cartera">${dentro}</button>`;
   };
   return html`<section class="capital" aria-label="Capital General">
     <p class="capital__rotulo">Capital General</p>
     <div class="capital__caja"><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p></div>
     <div class="capital__filas">${filas.map(fila)}</div>
-    ${d.productos.length ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}
+    ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}
     ${filas.length > 1 ? boton('Cuadrar caja', { bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
   </section>`;
 }
@@ -104,16 +118,21 @@ function esperarGoogle(cont) {
   const fallo = ['sin-conexion', 'reconectar', 'otra-cuenta', 'error', 'actualizar-app'].includes(tipo);
   montar(cont, html`<div class="vacia">
     <div class="vacia__titulo">${fallo ? mensaje || 'No se pudo entrar a tu Google' : 'Buscando lo que tienes guardado en Google…'}</div>
-    ${fallo ? boton('Intentar de nuevo', { attrs: { 'data-reintentar': true } }) : ''}
+    ${fallo ? boton(tipo === 'reconectar' ? 'Conectar con Google' : 'Intentar de nuevo', { attrs: { 'data-reintentar': true } }) : ''}
   </div>`);
-  cont.querySelector('[data-reintentar]')?.addEventListener('click', () => sync.sincronizar({ interactivo: true }));
+  cont.querySelector('[data-reintentar]')?.addEventListener('click', subirAGoogle);
   return sync.suscribir((est) => { if (est.tipo !== tipo) repintar(); });
 }
 
 function avisoCopia() {
+  const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
+  // Solo existe en iPhone: false = abierta en el navegador, no instalada.
+  if (navigator.standalone === false && !google) return html`<div class="banner banner--alerta pila pila--chica">
+    <span>Ojo: el iPhone puede borrar lo que anotes aquí si pasas 7 días sin abrir la app.</span>
+    ${boton('Cómo evitarlo', { variante: 'secundario', attrs: { 'data-accion': 'instalar' } })}
+  </div>`;
   const n = diasSinGuardar();
   if (n < 7) return '';
-  const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
   return html`<div class="banner banner--alerta pila pila--chica">
     <span>${google ? `Llevas ${n} días sin guardar en Google.` : `Llevas ${n} días sin guardar una copia. Si se daña este aparato, se pierde todo.`}</span>
     ${boton(google ? 'Guardar en Google' : 'Guardar una copia', { variante: 'secundario', attrs: { 'data-accion': google ? 'google' : 'copia' } })}
@@ -124,6 +143,9 @@ function filaCliente(d, p, h, cobro) {
   const hoyIds = cobro.ids;
   const [abono, resto] = lineaCliente(d, p, h, cobro);
   const rojo = p.diasAtraso > 0 || p.items.some((i) => i.noPagoHoy);
+  const promesa = p.items.map((i) => i.promesa).filter(Boolean).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
+  const direccion = hoyIds.length ? String(d.clientes.find((c) => c.id === p.clienteId)?.direccion || '').trim() : '';
+  const puedeAbonar = hoyIds.length || p.items.some((i) => i.noPagoHoy);
   return html`<div class="bi-cliente${hoyIds.length ? ' bi-cliente--hoy' : ''}" data-nombre="${sinTildes(p.nombre)}">
     <a class="bi-fila__cab" href="#/cliente?id=${encodeURIComponent(p.clienteId)}">
       <span class="fila__avatar${rojo ? ' fila__avatar--rojo' : ''}" aria-hidden="true">${iniciales(p.nombre)}</span>
@@ -131,11 +153,13 @@ function filaCliente(d, p, h, cobro) {
         <span class="bi-fila__l1"><strong>${p.nombre}</strong>${cifra(p.total, { tam: 's' })}</span>
         ${rojo ? html`${abono ? html`<span class="bi-abono">${abono}</span>` : ''}<span class="bi-atraso">${resto}</span>`
     : html`<span class="texto-2">${abono ? html`<span class="bi-abono">${abono}</span>` : ''}${abono && resto ? ' · ' : ''}${resto}</span>`}
+        ${promesa ? html`<span class="bi-promesa">${textoPromesa(promesa, h)}</span>` : ''}
       </span>
     </a>
-    ${hoyIds.length ? html`<div class="bi-botones">
+    ${direccion ? html`<a class="bi-mapa" href="${enlaceMapa(direccion)}" target="_blank" rel="noopener" aria-label="Ver en el mapa la dirección de ${p.nombre}">${direccion} ↗</a>` : ''}
+    ${puedeAbonar ? html`<div class="bi-botones">
       ${boton('Abonó', { attrs: { 'data-accion': 'abono', 'data-id': p.clienteId, 'aria-label': `${p.nombre} abonó` } })}
-      ${boton('No abonó', { variante: 'secundario', attrs: { 'data-accion': 'nopago', 'data-ids': hoyIds.join(' '), 'aria-label': `${p.nombre} no abonó` } })}
+      ${hoyIds.length && !abono ? boton('No abonó', { variante: 'secundario', attrs: { 'data-accion': 'nopago', 'data-ids': hoyIds.join(' '), 'aria-label': `${p.nombre} no abonó` } }) : ''}
     </div>` : ''}
   </div>`;
 }
@@ -149,7 +173,7 @@ registrarPantalla('inicio', {
     const vacia = !d.cuentas.some((c) => !c.archivada) && !d.prestamos.length;
     if (vacia && !sync.yaBusco()) return esperarGoogle(cont);
     if (vacia) {
-      if (estadoGuia(store.ajustes(), d) === 'mostrar') { ir('guia'); return undefined; }
+      if (estadoGuia(store.ajustes(), d) === 'mostrar') { ir('guia', {}, { reemplaza: true }); return undefined; }
       montar(cont, html`<div class="vacia">
         <div class="vacia__titulo">Tu negocio, en una sola parte</div>
         <p class="vacia__texto">Anota a quién le prestas y aquí ves tu capital y quién te debe.</p>
@@ -161,8 +185,7 @@ registrarPantalla('inicio', {
     } else {
       const q = quienMeDebe(d, h);
       const n = q.personas.length;
-      // Primero quienes hay que cobrar hoy (o están atrasados); el resto conserva el orden de la cartera.
-      const filas = q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })).sort((a, b) => !!b.cobro.ids.length - !!a.cobro.ids.length);
+      const filas = ordenDeCobro(q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })), d.ajustes.rutaOrden);
       const deben = new Set(q.personas.map((p) => p.clienteId));
       const sinDeuda = d.clientes.filter((c) => !deben.has(c.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
       montar(cont, html`<div class="pila bi-inicio">
@@ -171,24 +194,35 @@ registrarPantalla('inicio', {
           ${avisoPasos()}
           ${tarjetaCapital(d, h)}
           ${n ? html`<p class="bi-frase">${fraseDelDia(d, filas.map((f) => f.cobro), h)}</p>` : ''}
+          ${todosLosMovimientos(d, h).some((m) => m.fecha === h) ? html`<a class="btn btn--texto bi-movs" href="#/movimientos">Ver movimientos</a>` : ''}
         </div>
-        <section class="pila pila--chica">
-          <h2 class="seccion-titulo">Cartera general${n ? ` · ${n} ${n === 1 ? 'cliente' : 'clientes'}` : ''}</h2>
-          ${n > 8 ? html`<input type="search" class="campo__control" data-buscar placeholder="Buscar cliente" aria-label="Buscar cliente" value="${busqueda}">` : ''}
+        <section class="pila pila--chica" data-cartera>
+          <div class="bi-titulo">
+            <h2 class="seccion-titulo">Cartera general${n ? ` · ${n} ${n === 1 ? 'cliente' : 'clientes'}` : ''}</h2>
+            ${n > 1 && clientesEnRuta(d, h).length > 1 ? boton('Ordenar ruta', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'ruta' } }) : ''}
+          </div>
+          ${d.clientes.length > 8 ? html`<input type="search" class="campo__control" data-buscar placeholder="Buscar cliente" aria-label="Buscar cliente" value="${busqueda}">` : ''}
           ${n ? html`<div class="lista">${filas.map(({ p, cobro }) => filaCliente(d, p, h, cobro))}</div>`
-            : html`<p class="texto-2">${abonosDeHoy(d, h) > 0 ? `¡Listo lo de hoy! Recogiste ${$p(abonosDeHoy(d, h))}. Nadie te debe.` : 'Nadie te debe.'}</p>${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}`}
+            : html`<p class="texto-2">${abonosDeHoy(d, h) > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(abonosDeHoy(d, h))}. Nadie te debe.` : 'Nadie te debe.'}</p>${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}`}
+          <p class="texto-2" data-nadie hidden>No hay ningún cliente con ese nombre</p>
           ${sinDeuda.length ? html`<details class="detalles bi-otras"><summary>Ver clientes que no deben (${sinDeuda.length})</summary>
-            <div class="lista">${sinDeuda.map((c) => fila({ titulo: c.nombre, ruta: `cliente?id=${c.id}` }))}</div></details>` : ''}
+            <div class="lista">${sinDeuda.map((c) => fila({ titulo: c.nombre, ruta: `cliente?id=${c.id}`, attrs: { 'data-nombre': sinTildes(c.nombre) } }))}</div></details>` : ''}
         </section>
       </div>`);
     }
 
     const filtrar = () => {
       const q = sinTildes(busqueda);
-      cont.querySelectorAll('[data-nombre]').forEach((f) => { f.hidden = !f.dataset.nombre.includes(q); });
+      let hay = 0;
+      cont.querySelectorAll('[data-nombre]').forEach((f) => { f.hidden = !f.dataset.nombre.includes(q); if (!f.hidden) hay++; });
+      const nadie = cont.querySelector('[data-nadie]'), otras = cont.querySelector('.bi-otras');
+      if (nadie) nadie.hidden = !q || hay > 0;
+      if (!otras) return;
+      if (q) { abiertaAntes ??= otras.open; otras.open = true; } else if (abiertaAntes !== null) { otras.open = abiertaAntes; abiertaAntes = null; }
+      otras.hidden = !!q && !otras.querySelector('[data-nombre]:not([hidden])');
     };
     const buscar = cont.querySelector('[data-buscar]');
-    if (!buscar) busqueda = '';
+    if (!buscar) { busqueda = ''; abiertaAntes = null; }
     filtrar();
     const alBuscar = (ev) => { if (ev.target.matches('[data-buscar]')) { busqueda = ev.target.value; filtrar(); } };
     cont.addEventListener('input', alBuscar);
@@ -200,8 +234,11 @@ registrarPantalla('inicio', {
         else if (a === 'cuenta') await abrirFormCuenta();
         else if (a === 'importar') ir('importar');
         else if (a === 'cuadrar') await abrirCierre();
-        else if (a === 'copia') { guardarCopia(); repintar(); }
-        else if (a === 'google') await sync.sincronizar({ interactivo: true });
+        else if (a === 'cartera') cont.querySelector('[data-cartera]').scrollIntoView({ behavior: 'instant' });
+        else if (a === 'ruta') await abrirOrdenarRuta();
+        else if (a === 'copia') { if (await guardarCopia()) repintar(); }
+        else if (a === 'google') await subirAGoogle();
+        else if (a === 'instalar') await instalar();
         else if (a === 'abono') await abrirAbono(el.dataset.id, { soloHoy: true });
         else if (a === 'nopago') {
           if (el.disabled || toqueRepetido(ev)) return;

@@ -13,8 +13,9 @@ import { esFechaValida, hoy, formatoCorto } from '../core/fechas.js';
 import { estadoPrestamo } from '../core/prestamos.js';
 import { normalizarNombre } from '../core/nota.js';
 import { hojaForm, alEnviar, opcionesCuentas, asegurarCuenta, iniciales } from './cuentas.js';
-import { abrirPagar } from './prestamo-acciones.js';
+import { abrirAbono, abrirPagar } from './prestamo-acciones.js';
 import { entradasRegistrar } from '../modulos/registro.js';
+import { rutaActual } from '../ui/router.js';
 
 // X37: ¿la fecha es anterior al día en que se creó la cuenta? Ahí el saldo escrito pudo incluir ya esa plata.
 const antesDeLaCuenta = (cuentaId, fecha) => {
@@ -45,6 +46,12 @@ async function borrarMovimiento(id) {
   return { volver: () => store.actualizar('movimientos', id, { deleted: false }) };
 }
 
+// De quién o de qué es la pantalla que se está mirando: el formulario llega con ese cliente, esa cuenta o ese producto puesto.
+function loQueMira() {
+  const { nombre, params: { id } } = rutaActual();
+  return { [nombre]: id, ...(nombre === 'prestamo' ? { cliente: store.obtener('prestamos', id)?.clienteId } : {}) };
+}
+
 // «Anotar»: lo de todos los días a la vista; lo demás bajo «Otras».
 export async function abrirRegistrar() {
   const todas = entradasRegistrar(store.datos());
@@ -60,7 +67,7 @@ export async function abrirRegistrar() {
       const a = todas.find((x) => x.clave === b.dataset.accion);
       cerrar();
       // Se espera a que la hoja termine de cerrarse antes de abrir la siguiente.
-      h.cerrada.then(() => pausa(60)).then(() => a?.abrir()).catch((e) => { console.error('Anotar:', e?.message); toast('No se pudo abrir. Intenta de nuevo', { tipo: 'error' }); });
+      h.cerrada.then(() => pausa(60)).then(() => a?.abrir(loQueMira())).catch((e) => { console.error('Anotar:', e?.message); toast('No se pudo abrir. Intenta de nuevo', { tipo: 'error' }); });
     }),
   });
   return h;
@@ -112,14 +119,14 @@ export async function abrirMovimiento({ tipo, id = null, cuentaId = null } = {})
   if (!TITULOS[tipo]) return null;
   if (!(await asegurarCuenta())) return null;
   const d = store.datos();
-  const cuentas = opcionesCuentas(d, { incluir: [editado?.cuentaId, editado?.cuentaDestinoId] });
+  const cuentas = opcionesCuentas(d, { incluir: [editado?.cuentaId, editado?.cuentaDestinoId, cuentaId] });
   if (!editado && tipo === 'transferencia' && cuentas.length < 2) {
     toast('Para pasar plata necesitas al menos dos cuentas.', { tipo: 'info' });
     return null;
   }
   const def = porDefecto(d, tipo);
   const esTransf = tipo === 'transferencia';
-  const origenPedido = !editado && esTransf && cuentas.some((c) => c.valor === cuentaId) ? cuentaId : null;
+  const origenPedido = !editado && cuentas.some((c) => c.valor === cuentaId) ? cuentaId : null;
   const cuentaIni = editado?.cuentaId || origenPedido || def.cuentaId;
   const destinoIni = editado?.cuentaDestinoId || (def.destinoId && def.destinoId !== cuentaIni ? def.destinoId : cuentas.find((c) => c.valor !== cuentaIni)?.valor || '');
 
@@ -209,7 +216,7 @@ export async function abrirMovimiento({ tipo, id = null, cuentaId = null } = {})
 
 // ---------- Cobro de cuota: elegir préstamo ----------
 
-export async function abrirCobro() {
+export async function abrirCobro(clienteId) {
   const d = store.datos();
   const hoyF = hoy();
   const clientes = new Map(d.clientes.map((c) => [c.id, c]));
@@ -222,6 +229,7 @@ export async function abrirCobro() {
     toast('Nadie te debe todavía.', { tipo: 'info' });
     return null;
   }
+  if (items.some((x) => x.p.clienteId === clienteId)) return abrirAbono(clienteId);
   const veces = (id) => items.filter((x) => x.p.clienteId === id).length;
   const lista = (q) => {
     const f = items.filter((x) => !q || normalizarNombre(x.cli?.nombre || '').includes(q));

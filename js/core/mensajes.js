@@ -70,9 +70,13 @@ export function avisoCompra(datos, { movIds = [], prestamoId = null }, hoy) {
   const gracias = `${hola}, ¡${compra}${lote ? `!${renglones(cosas)}` : ` de ${cosas[0]?.nombre || 'un producto'}!`}`;
   const est = estadoPrestamo(p, datos.pagos || [], hoy);
   if (est.cerrado) return gracias;
-  const detalle = p.fiado || p.abierto
-    ? `Queda pendiente: ${formatoPesos(est.saldo)}.${p.fechaCobro ? ` ${u ? 'Quedó' : 'Quedaste'} de pagar el ${formatoCorto(p.fechaCobro)}.` : ''}`
-    : planTexto(p, u);
+  const suma = (tipo) => vivos(datos.pagos).filter((g) => g.prestamoId === p.id && g.tipo === tipo).reduce((s, g) => s + g.valor, 0);
+  const abonado = suma('pago'), rebajado = suma('descuento');
+  const total = abonado + rebajado + est.saldo;
+  // Con renglones a la vista, si no suman lo que se cobra (rebaja de precio, recargo) se dice el total para que cuadre.
+  const ya = `${lote && total !== cosas.reduce((s, x) => s + x.valor, 0) ? `Total: ${formatoPesos(total)}. ` : ''}${abonado ? `${u ? 'Abonó' : 'Abonaste'} ${formatoPesos(abonado)}. ` : ''}${rebajado ? `${u ? 'Le' : 'Te'} rebajé: ${formatoPesos(rebajado)}. ` : ''}`;
+  const pendiente = `Queda pendiente: ${formatoPesos(est.saldo)}.${p.fechaCobro ? ` ${u ? 'Quedó' : 'Quedaste'} de pagar el ${formatoCorto(p.fechaCobro)}.` : ''}`;
+  const detalle = abonado || rebajado ? `${ya}${pendiente}` : p.fiado || p.abierto ? pendiente : planTexto(p, u);
   return `${gracias}${lote ? '\n' : ' '}${detalle}${conLoDemas(datos, p, u, hoy)}`;
 }
 
@@ -83,7 +87,9 @@ export function avisoAbono(datos, pago, hoy) {
   const est = estadoPrestamo(p, datos.pagos || [], hoy);
   // Una cuenta abierta no tiene cuotas: solo se dice cuándo es el próximo pago si acordaron una fecha y no ha llegado.
   const sinPlan = (p.abierto || p.fiado) && !(p.fechaCobro > hoy);
-  const texto = textoAbono({ nombre: c?.nombre, trato: c?.trato, valor: pago.valor, resta: est.saldo, total: loQueDebe(datos, p.clienteId, hoy).total, est: sinPlan ? null : est });
+  let texto = textoAbono({ nombre: c?.nombre, trato: c?.trato, valor: pago.valor, resta: est.saldo, total: loQueDebe(datos, p.clienteId, hoy).total, est: sinPlan ? null : est });
+  // Si el abono no es de hoy se dice de cuándo, para que no parezca que se recibió otro.
+  if (pago.fecha !== hoy) texto = texto.replace(' abono de ', () => ` abono del ${formatoCorto(pago.fecha)} de `);
   const b = banco(datos, pago.cuentaId);
   return b ? texto.replace(' fue recibido.', () => `, consignado en ${b.nombre}, fue recibido.`) : texto;
 }

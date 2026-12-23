@@ -1,6 +1,6 @@
 // Ajustes: la cuenta de Google, la pantalla, el recordatorio y la copia de los datos.
 import { registrarPantalla, ir } from '../ui/router.js';
-import { html, montar, delegar, boton, fila, campoTexto, abrirHoja, confirmar, toast, $, recargar } from '../ui/ui.js';
+import { html, montar, delegar, boton, fila, campoTexto, confirmar, toast, $, recargar } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as auth from '../data/auth.js';
 import * as sync from '../data/sync.js';
@@ -8,9 +8,9 @@ import { documentoVacio, modulosEfectivos } from '../data/esquema.js';
 import { hoy, formatoCorto } from '../core/fechas.js';
 import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
-import { guardarCopia } from './copia.js';
+import { guardarCopia, recuperar } from './copia.js';
 
-const VERSION_APP = '3.1'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '4'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
@@ -31,7 +31,7 @@ async function entrarConGoogle(el) {
   } catch (e) {
     console.error('Entrar con Google:', e?.message);
     el.disabled = false;
-    toast('No se pudo entrar con Google. Todo sigue como estaba.', { tipo: 'error', duracion: 6000 });
+    toast(e?.tipo || e?.status === 0 ? e.message : 'No se pudo entrar con Google. Todo sigue como estaba.', { tipo: 'error', duracion: 6000 });
   }
 }
 
@@ -47,52 +47,6 @@ async function cerrarSesion() {
   recargar();
 }
 
-// La copia trae algo que aquí se borró o cambió: se pregunta, y «volver» se confirma en la misma ventana.
-async function preguntarComoCargar({ cambios, fotos }) {
-  let modo = null;
-  const { cerrada } = abrirHoja({
-    titulo: 'Recuperar una copia',
-    contenido: html`<div class="pila" data-paso>
-      <p class="texto-2">Esta copia trae cosas que aquí borraste o cambiaste después. ¿Qué hacemos?</p>
-      ${boton('Agregar lo que falta', { bloque: true, attrs: { 'data-modo': 'agregar' } })}
-      <p class="campo__ayuda">No se borra nada. Lo que borraste o cambiaste se queda como está hoy.</p>
-      ${boton('Volver a como estaba en esta copia', { variante: 'secundario', bloque: true, attrs: { 'data-modo': 'volver' } })}
-      <p class="campo__ayuda">Lo que hiciste después de la copia se pierde.</p>
-    </div>`,
-    alAbrir: (el, cerrar) => delegar(el, 'click', '[data-modo]', (ev, b) => {
-      if (b.dataset.modo === 'volver') {
-        montar($('[data-paso]', el), html`
-          <p><strong>${cambios === 1 ? 'Cambia 1 cosa' : `Cambian ${cambios} cosas`}.</strong> Todo queda como en la copia: lo creado después se borra y lo borrado vuelve.</p>
-          ${fotos ? html`<p class="texto-2">Ojo: ${fotos === 1 ? 'se pierde 1 foto' : `se pierden ${fotos} fotos`} de clientes o productos creados después.</p>` : ''}
-          <p class="texto-2">Antes se guarda sola una copia de cómo está hoy.</p>
-          ${boton('Sí, volver a la copia', { variante: 'peligro', bloque: true, attrs: { 'data-modo': 'confirmar-volver' } })}
-          ${boton('Cancelar', { variante: 'texto', bloque: true, attrs: { 'data-cerrar': true } })}`);
-        return;
-      }
-      modo = b.dataset.modo === 'agregar' ? 'agregar' : 'volver';
-      cerrar();
-    }),
-  });
-  await cerrada;
-  return modo;
-}
-
-async function recuperar(archivo) {
-  let copia, comparada;
-  try { copia = JSON.parse(await archivo.text()); } catch { toast('Ese archivo no es una copia de Finanzas al Korte', { tipo: 'error', duracion: 6000 }); return; }
-  try { comparada = store.compararCopia(copia); } catch (e) { toast(e.message, { tipo: 'error', duracion: 8000 }); return; }
-  const modo = comparada.traeViejo ? await preguntarComoCargar(comparada) : 'agregar';
-  if (modo === 'volver') {
-    guardarCopia();
-    await store.volverACopia(copia);
-    toast('Listo: todo quedó como en la copia', { tipo: 'ok', duracion: 6000 });
-  } else if (modo === 'agregar') {
-    const { nuevos } = await store.importarCopia(copia);
-    toast(nuevos ? `Listo: ${nuevos === 1 ? 'volvió 1 cosa' : `volvieron ${nuevos} cosas`} de la copia` : 'La copia no traía nada nuevo', { tipo: 'ok', duracion: 6000 });
-  } else return;
-  ir('inicio');
-}
-
 async function borrarTodo() {
   const { colecciones } = store.documento();
   const hay = Object.values(colecciones).some((l) => l.some((r) => !r.deleted));
@@ -103,10 +57,10 @@ async function borrarTodo() {
     aceptar: 'Borrar todo', peligro: true,
   });
   if (!ok) return;
-  if (hay) guardarCopia();
+  if (hay && !(await guardarCopia())) { toast('No se borró nada: primero guarda la copia', { tipo: 'error', duracion: 6000 }); return; }
   const vacio = documentoVacio();
   await store.volverACopia({ ...vacio, ajustes: { ...vacio.ajustes, guia: null } }); // sin esto la guía no volvería a salir
-  ir('guia');
+  ir('guia', {}, { reemplaza: true });
 }
 
 registrarPantalla('ajustes', {
@@ -116,6 +70,7 @@ registrarPantalla('ajustes', {
   vivo: false, // tiene campos: no se repinta sola
   render(cont) {
     const d = store.datos(), aj = store.ajustes();
+    if (!esGoogle()) auth.preparar();
     const interruptor = (clave, titulo, ayuda, activo) => html`<label class="rc-letra"><span><span class="negrita">${titulo}</span><span class="campo__ayuda">${ayuda}</span></span><input type="checkbox" role="switch" data-ajuste="${clave}" aria-label="${titulo}"${activo ? ' checked' : ''}></label>`;
     montar(cont, html`<div class="pila pila--grande">
       <div class="lista">${fila({ titulo: 'Primeros pasos', subtitulo: 'Lo que falta por llenar y cómo se usa', ruta: 'pasos' })}</div>

@@ -10,15 +10,17 @@ function entrarYArrancar(modo) {
   recargar();
 }
 
-export const comoInstalar = () => (window.innerWidth >= 1000
-  ? 'Para instalarla en este computador: en Chrome o Edge, toca el ícono de instalar, al final de la barra de la dirección.'
-  : 'En iPhone, toca Compartir y luego «Agregar a pantalla de inicio». En Android, abre el menú del navegador y toca «Instalar app».');
+export const enIphone = 'toca Compartir (si no lo ves, está en los tres puntos) y luego «Agregar a pantalla de inicio»';
+export const comoInstalar = () => (navigator.standalone === false ? `En tu iPhone, ${enIphone}.`
+  : window.innerWidth >= 1000 ? 'Para instalarla en este computador: en Chrome o Edge, toca el ícono de instalar, al final de la barra de la dirección.'
+    : 'En Android, abre el menú del navegador y toca «Instalar app».');
 
 registrarPantalla('entrada', {
   titulo: 'Entrar',
   vivo: false,
   render(cont) {
     const hayGoogle = auth.disponible();
+    auth.preparar();
     // En iPhone lo anotado en Safari no pasa a la app instalada, y Safari lo borra si no se abre en días: se instala primero.
     const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
     montar(cont, html`
@@ -48,7 +50,7 @@ registrarPantalla('entrada', {
         entrarYArrancar('google');
       } catch (e) {
         el.disabled = false;
-        toast('No se pudo entrar con Google. Puedes usarla sin cuenta y entrar después.', { tipo: 'error', duracion: 6000 });
+        toast(e?.tipo || e?.status === 0 ? e.message : 'No se pudo entrar con Google. Puedes usarla sin cuenta y entrar después.', { tipo: 'error', duracion: 6000 });
         console.error('Inicio de sesión:', e?.message);
       }
     });

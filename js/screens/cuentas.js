@@ -4,10 +4,11 @@ import {
   html, montar, delegar, $, toast, abrirHoja, confirmar, leerFormulario, mostrarErrores,
   boton, cifra, fila, listaVacia, campoTexto, campoDinero, selector, etiqueta, errorCampo, icono,
 } from '../ui/ui.js';
-import { registrarPantalla, ir } from '../ui/router.js';
+import { registrarPantalla, ir, salir } from '../ui/router.js';
 import { saldosCuentas, saldoCuenta, movimientosDeCuenta, capitalTotal } from '../core/capital.js';
 import { saldoInicialPara } from '../core/anotar.js';
-import { revisarPesos } from '../core/dinero.js';
+import { revisarPesos, formatoPesos } from '../core/dinero.js';
+import { normalizarNombre } from '../core/nota.js';
 import { formatoCorto, hoy } from '../core/fechas.js';
 import { abrirCierre } from './cierre.js';
 import { abrirMovimiento } from './registrar.js';
@@ -62,13 +63,6 @@ export function iniciales(nombre) {
 
 /** Espera a que termine de cerrarse una hoja o diálogo (el cierre usa el historial del navegador) antes de navegar. */
 export const pausa = (ms = 120) => new Promise((r) => setTimeout(r, ms));
-
-// Doble toque en «Guardar»: el segundo cae detrás de la ventana que se acaba de cerrar y abría otra.
-let enviado = 0;
-globalThis.document?.addEventListener('submit', () => { enviado = Date.now(); }, true);
-globalThis.document?.addEventListener('click', (ev) => {
-  if (ev.detail && Date.now() - enviado < 500 && !ev.target.closest?.('.hoja__fondo, .toast')) { ev.preventDefault(); ev.stopPropagation(); }
-}, true);
 
 const escuchas = new WeakMap();
 
@@ -160,7 +154,7 @@ function filaCuenta({ cuenta, saldo }) {
   const sinPoner = !!cuenta.saldoPorPoner && saldo < 0;
   return fila({
     titulo: cuenta.nombre,
-    subtitulo: [textoTipo(cuenta), sinPoner ? FALTA : ''].filter(Boolean).join(' · '),
+    subtitulo: [textoTipo(cuenta), cuenta.archivada && saldo ? 'Archivada' : '', sinPoner ? FALTA : ''].filter(Boolean).join(' · '),
     derecha: saldo < 0 && !sinPoner ? html`${cifra(saldo, { tam: 's', signo: true })} ${etiqueta('En negativo', 'alerta')}` : cifra(saldo, { tam: 's' }),
     ruta: `cuenta?id=${cuenta.id}`,
     avatar: avatarCuenta(cuenta),
@@ -186,13 +180,14 @@ function renderCuentas(cont) {
       <div class="pila pila--chica">
         ${activas.length ? boton('Cuadrar caja', { bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
         ${boton('Agregar cuenta', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'nueva' } })}
+        ${boton('Ver movimientos', { variante: 'texto', bloque: true, attrs: { 'data-accion': 'movimientos' } })}
       </div>
       ${archivadas.length ? html`
         <div class="pila pila--chica">
           <div class="seccion-titulo">Archivadas</div>
           <div class="lista">${archivadas.map(filaCuenta)}</div>
         </div>` : ''}
-    </div>`, { nueva: () => abrirFormCuenta(), cuadrar: () => abrirCierre() });
+    </div>`, { nueva: () => abrirFormCuenta(), cuadrar: () => abrirCierre(), movimientos: () => ir('movimientos') });
 }
 
 // ---------- Detalle de cuenta ----------
@@ -200,7 +195,7 @@ function renderCuentas(cont) {
 function renderCuenta(cont, { id } = {}) {
   const c = store.obtener('cuentas', id);
   if (!c) {
-    pintar(cont, listaVacia({ titulo: 'No encontramos esta cuenta', accion: { texto: 'Ver cuentas', ruta: 'cuentas' } }));
+    salir();
     return;
   }
   const d = store.datos();
@@ -249,10 +244,8 @@ function renderCuenta(cont, { id } = {}) {
       toast(archivar ? 'Cuenta archivada' : 'Cuenta activa de nuevo', { tipo: 'ok' });
     },
     borrar: async () => {
-      if (await confirmar({ titulo: 'Borrar cuenta', mensaje: `¿Borrar la cuenta «${c.nombre}»? No tiene movimientos.`, aceptar: 'Borrar', peligro: true })) {
+      if (await confirmar({ titulo: 'Borrar cuenta', mensaje: `¿Borrar la cuenta «${c.nombre}»? ${saldo > 0 ? `Tiene ${formatoPesos(saldo)} y se quitarán de tu Capital General.` : 'No tiene movimientos.'}`, aceptar: 'Borrar', peligro: true })) {
         await store.borrar('cuentas', id);
-        await pausa();
-        ir('cuentas');
         toast('Cuenta borrada', { accion: { texto: 'Deshacer', alTocar: () => store.fijar('cuentas', id, {}) } });
       }
     },
@@ -310,6 +303,10 @@ export function abrirFormCuenta({ id = null } = {}) {
     alEnviar(form, async (v) => {
       const nombre = String(v.nombre || '').trim();
       if (!nombre) { mostrarErrores(form, { nombre: 'Escribe un nombre o toca un logo' }); return; }
+      // Solo si cambia el nombre: dos que ya se llamaban igual se pueden seguir editando.
+      const igual = normalizarNombre(nombre);
+      const otra = igual !== normalizarNombre(c?.nombre || '') && store.datos().cuentas.find((x) => x.id !== c?.id && normalizarNombre(x.nombre) === igual);
+      if (otra) { mostrarErrores(form, { nombre: `Ya tienes una cuenta así${otra.archivada ? ' (está archivada)' : ''}. Ponle otro nombre, por ejemplo «${nombre} 2»` }); return; }
       // Saldo en blanco no es $0: queda por poner. Al escribirlo (aunque sea 0) se quita la marca.
       const sinSaldo = v.saldoInicial === null && (!c || !!c.saldoPorPoner);
       let saldoInicial = Number.isInteger(v.saldoInicial) ? v.saldoInicial : 0;

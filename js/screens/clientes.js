@@ -1,7 +1,7 @@
 // Ficha del cliente (deuda, abono, WhatsApp, fotos) y su formulario.
 import * as store from '../data/store.js';
-import { html, delegar, $, toast, abrirHoja, confirmar, mostrarErrores, boton, cifra, fila, listaVacia, campoTexto, campoArea, segmentado, etiqueta } from '../ui/ui.js';
-import { registrarPantalla, ir } from '../ui/router.js';
+import { html, delegar, $, toast, abrirHoja, confirmar, mostrarErrores, boton, cifra, fila, campoTexto, campoArea, segmentado, etiqueta } from '../ui/ui.js';
+import { registrarPantalla, salir } from '../ui/router.js';
 import { formatoPesos } from '../core/dinero.js';
 import { hoy, formatoCorto, formatoFecha } from '../core/fechas.js';
 import { estadoPrestamo, lineaCuentaAbierta } from '../core/prestamos.js';
@@ -9,14 +9,16 @@ import { porDevolver } from '../core/inventario.js';
 import { mensajesDelCliente } from '../core/mensajes.js';
 import {
   loQueDebe, quienMeDebe, historialCliente,
-  formatoTelefono, resumenDebe, fotosHuerfanas,
+  formatoTelefono, resumenDebe, fotosHuerfanas, leerCelular, enlaceMapa,
 } from '../core/clientes.js';
+import { promesaVigente, textoPromesa } from '../core/promesa.js';
+import { normalizarNombre } from '../core/nota.js';
 import { abrirEnviar } from './enviar.js';
 import { comprimirImagen } from './fotos.js';
-import { pintar, hojaForm, alEnviar, pausa } from './cuentas.js';
+import { pintar, hojaForm, alEnviar } from './cuentas.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { etiquetaEstado } from './prestamos.js';
-import { nombreDeuda, abrirAbono, abrirPromesa } from './prestamo-acciones.js';
+import { nombreDeuda, abrirAbono, abrirPagar, abrirPromesa } from './prestamo-acciones.js';
 
 
 const CALIFICACIONES = {
@@ -39,7 +41,7 @@ const enEspera = new Set(); // clientes recién borrados cuyas fotos aún no se 
 function renderCliente(cont, { id } = {}) {
   const c = store.obtener('clientes', id);
   if (!c) {
-    pintar(cont, listaVacia({ titulo: 'No encontramos este cliente', accion: { texto: 'Ir a Mi negocio', ruta: 'inicio' } }));
+    salir();
     return;
   }
   const d = store.datos();
@@ -55,12 +57,18 @@ function renderCliente(cont, { id } = {}) {
   const filaDeuda = ({ p, est }) => fila({
     titulo: comoSeLlama(p),
     subtitulo: html`${est.cerrado ? '' : p.abierto || p.fiado ? lineaCuentaAbierta(p) : `Pagó ${est.cuotasPagadas} de ${est.cuotas.length} cuota${est.cuotas.length === 1 ? '' : 's'}`} ${est.cerrado || est.diasAtraso > 0 ? etiquetaEstado(est, p) : ''}`,
-    derecha: cifra(est.cerrado ? p.totalDevolver : est.saldo, { tam: 's' }), ruta: `prestamo?id=${p.id}`,
+    derecha: cifra(est.cerrado && est.estado !== 'perdida' ? p.totalDevolver : est.saldo, { tam: 's' }), ruta: `prestamo?id=${p.id}`,
   });
+  const abonos = d.pagos.filter((g) => g.tipo === 'pago' && items.some((x) => x.p.id === g.prestamoId))
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const pagado = abonos.reduce((s, g) => s + g.valor, 0);
+  // La promesa que viene primero; si todas ya pasaron, la más reciente.
+  const promesas = activos.map((x) => promesaVigente(x.p, d.pagos, hoyF)).filter(Boolean).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const promesa = promesas.find((x) => x.fecha >= hoyF) || promesas.at(-1);
   const fotos = d.fotos.filter((f) => f.clienteId === id);
   const historial = historialCliente(d, id);
   const filaHistorial = (h) => html`<span class="cb-historial__fecha">${formatoFecha(h.fecha)}</span><span>${h.texto}</span><span class="negrita">${formatoPesos(h.valor)}</span>`;
-  const dato = (rotulo, v) => (v ? html`<div><div class="texto-3">${rotulo}</div><div>${v}</div></div>` : '');
+  const dato = (rotulo, v) => (v ? html`<div class="p-dato"><div class="texto-3">${rotulo}</div><div>${v}</div></div>` : '');
   const cal = CALIFICACIONES[c.calificacion];
   // Ventas en las que abonó de más (por una devolución o porque bajó el precio) y aún no se le ha devuelto.
   const porVolver = items.map((x) => ({ id: x.p.id, valor: porDevolver(d, x.p.id, hoyF) })).filter((x) => x.valor > 0);
@@ -70,7 +78,9 @@ function renderCliente(cont, { id } = {}) {
       ${porVolver.map((x) => html`<div class="banner banner--alerta pila pila--chica"><div>Te falta devolverle ${formatoPesos(x.valor)}</div>${boton('Ya se los devolví', { attrs: { 'data-accion': 'ya-devolvi', 'data-id': x.id } })}</div>`)}
       <div class="tarjeta pila cb-ficha">
         <h2>${c.nombre}</h2>
-        <div><div class="texto-2">Te debe</div>${cifra(total, { tam: 'xl' })}</div>
+        <div><div class="texto-2">Te debe</div>${cifra(total, { tam: 'xl' })}
+          ${pagado ? html`<div class="texto-2">Ha pagado ${formatoPesos(pagado)}</div>` : ''}
+          ${promesa ? html`<div class="${promesa.estado === 'incumplida' ? 'cb-rojo' : 'negrita'}">${textoPromesa(promesa, hoyF)}</div>` : ''}</div>
         ${total > 0 ? html`<dl class="bi-datos">
           <div><dt>Cuotas que debe</dt><dd class="${cuotas ? 'cb-rojo' : ''}">${cuotas ? `${cuotas} · ${formatoPesos(valor)}` : 'Ninguna, está al día'}</dd></div>
           <div><dt>Próximo pago</dt><dd>${proximo ? `${proximo.fecha === hoyF ? 'Hoy' : formatoCorto(proximo.fecha)} · ${formatoPesos(proximo.valor)}` : 'Sin fecha'}</dd></div>
@@ -80,6 +90,10 @@ function renderCliente(cont, { id } = {}) {
       </div>
 
       ${activos.length ? html`<div class="lista">${activos.map(filaDeuda)}</div>` : ''}
+
+      ${abonos.length ? html`<div><div class="seccion-titulo">Últimos pagos</div><div class="lista">${abonos.slice(0, 3).map((g) => fila({
+        titulo: formatoFecha(g.fecha), derecha: cifra(g.valor, { tam: 's' }), attrs: { 'data-accion': 'pago', 'data-id': g.id, 'data-prestamo': g.prestamoId },
+      }))}</div></div>` : ''}
 
       <details class="detalles"><summary>Más opciones</summary><div class="detalles__cuerpo pila">
         <div class="hilera hilera--envolver cb-acciones">
@@ -93,7 +107,7 @@ function renderCliente(cont, { id } = {}) {
         ${cal ? etiqueta(`${cal.texto}`, cal.tono) : ''}
         ${dato('Teléfono', formatoTelefono(c.telefono))}
         ${dato('Cédula', c.cedula)}
-        ${dato('Dirección o barrio', c.direccion)}
+        ${c.direccion ? html`<a class="cb-mapa" href="${enlaceMapa(c.direccion)}" target="_blank" rel="noopener"><span class="texto-3">Dirección o barrio</span><span>${c.direccion}</span><span class="cb-mapa__ver">Ver en el mapa</span></a>` : ''}
         ${dato('Fiador o codeudor', c.fiador ? [c.fiador.nombre, c.fiador.telefono, c.fiador.cedula].filter(Boolean).join(' · ') : '')}
         ${dato('Notas', c.notas)}
         ${fotos.length ? html`<div class="p-fotos">${fotos.map((f) => html`
@@ -104,6 +118,7 @@ function renderCliente(cont, { id } = {}) {
       </div></details>
     </div>`, {
     abono: () => abrirAbono(id),
+    pago: (el) => abrirPagar(el.dataset.prestamo, { pagoId: el.dataset.id }),
     escribir: () => abrirEnviar(c.id, mensajesDelCliente(store.datos(), c.id, hoyF)),
     editar: () => abrirFormCliente({ id }),
     prestamo: () => abrirFormPrestamo({ clienteId: id }),
@@ -112,8 +127,9 @@ function renderCliente(cont, { id } = {}) {
     foto: () => $('[data-subir]', raiz).click(),
     'ver-foto': (el) => verFoto(el.dataset.id),
     borrar: async () => {
-      if (store.datos().prestamos.some((p) => p.clienteId === id)) {
-        toast('Este cliente tiene préstamos o ventas a crédito. Bórralos primero.', { tipo: 'error' });
+      if (total > 0 || store.datos().prestamos.some((p) => p.clienteId === id)) {
+        toast(total > 0 ? `Todavía te debe ${formatoPesos(total)}. Primero borra o cobra lo que debe.`
+          : 'No se borra porque tiene pagos y ventas anotados: borrarlo cambiaría tus cuentas. Como no debe nada, ya no sale en tu cartera.', { tipo: 'error', duracion: 9000 });
         return;
       }
       if (!(await confirmar({ titulo: 'Borrar cliente', mensaje: `¿Borrar a ${c.nombre} y sus fotos?`, aceptar: 'Borrar', peligro: true }))) return;
@@ -125,8 +141,6 @@ function renderCliente(cont, { id } = {}) {
         catch (e) { console.error('Deshacer cliente:', e?.message); toast('No se pudo deshacer', { tipo: 'error' }); }
       } } });
       setTimeout(() => { enEspera.delete(id); soltarFotosHuerfanas(); }, 8500);
-      await pausa();
-      ir('inicio');
     },
   });
 
@@ -206,14 +220,22 @@ export function abrirFormCliente({ id = null } = {}) {
     alEnviar(form, async (v) => {
       const nombre = String(v.nombre || '').trim();
       if (!nombre) { mostrarErrores(form, { nombre: 'Escribe el nombre del cliente' }); return; }
+      const tel = leerCelular(v.telefono), telFiador = leerCelular(v.fiadorTelefono);
+      if (tel.error || telFiador.error) {
+        mostrarErrores(form, { ...(tel.error ? { telefono: tel.error } : {}), ...(telFiador.error ? { fiadorTelefono: telFiador.error } : {}) });
+        return;
+      }
+      const clave = normalizarNombre(nombre);
+      const igual = (!c || clave !== normalizarNombre(c.nombre)) && store.datos().clientes.find((x) => x.id !== c?.id && normalizarNombre(x.nombre) === clave);
+      if (igual && !(await confirmar({ titulo: `Ya tienes un ${igual.nombre}`, mensaje: 'Si es otra persona, ponle algo que los distinga, por ejemplo el barrio.', aceptar: 'Crear otro igual', cancelar: 'Cambiar el nombre' }))) return;
       const campos = {
         nombre,
         trato: v.trato || '',
-        telefono: String(v.telefono || '').replace(/\D/g, ''),
+        telefono: tel.numero,
         cedula: v.cedula || '',
         direccion: v.direccion || '',
         fiador: v.fiadorNombre || v.fiadorTelefono || v.fiadorCedula
-          ? { nombre: v.fiadorNombre || '', telefono: String(v.fiadorTelefono || '').replace(/\D/g, ''), cedula: v.fiadorCedula || '' } : null,
+          ? { nombre: v.fiadorNombre || '', telefono: telFiador.numero, cedula: v.fiadorCedula || '' } : null,
         notas: v.notas || '',
         calificacion: v.calificacion || null,
       };

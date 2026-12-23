@@ -2,13 +2,14 @@
 import * as store from '../data/store.js';
 import { modulosEfectivos } from '../data/esquema.js';
 import { registrarPantalla, ir, repintar } from '../ui/router.js';
-import { html, montar, delegar, boton, fila, icono, campoTexto, abrirHoja, toast, $ } from '../ui/ui.js';
+import { html, montar, delegar, boton, fila, icono, campoTexto, errorCampo, abrirHoja, toast, $ } from '../ui/ui.js';
 import { pintarRecibo } from '../ui/recibo.js';
 import { pasos, productosPorCompletar, clientesSinCelular } from '../core/pasos.js';
+import { leerCelular } from '../core/clientes.js';
 import { hoy, sumarDias } from '../core/fechas.js';
 import { alEnviar } from './cuentas.js';
 import { guardarCopia } from './copia.js';
-import { comoInstalar } from './entrada.js';
+import { comoInstalar, enIphone } from './entrada.js';
 import { guardarFotoProducto } from './fotos.js';
 import { abrirFormProducto } from './inventario.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
@@ -22,7 +23,7 @@ function misPasos() {
   return pasos(store.datos(), {
     vende: modulosEfectivos(aj).has('compraventa'), google: esGoogle(), copia: !!localStorage.getItem('finanzas-al-korte.copia'),
     instalada: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
-    visto: !!aj.pasos?.visto, nadieDebe: !!aj.pasos?.nadieDebe,
+    visto: !!aj.pasos?.visto, nadieDebe: !!aj.pasos?.nadieDebe, iphone: navigator.standalone === false && !esGoogle(),
   });
 }
 
@@ -50,9 +51,9 @@ async function productos() {
   const cuerpo = () => {
     const lista = productosPorCompletar(store.datos());
     return html`${lista.length ? html`<div class="lista">${lista.map(({ producto: p, sinFoto, falta }) => html`<div class="fila">
-        <div class="fila__cuerpo"><div class="fila__titulo">${p.nombre}</div><div class="fila__sub">Falta ${falta.join(', ')}</div></div>
-        ${sinFoto ? html`<label class="btn btn--secundario btn--chico ng-subir">Ponerle foto<input type="file" accept="image/*" data-foto="${p.id}" aria-label="Foto de ${p.nombre}"></label>`
-          : boton('Completar', { variante: 'secundario', chico: true, attrs: { 'data-que': p.id, 'aria-label': `Completar ${p.nombre}` } })}</div>`)}</div>`
+        <div class="fila__cuerpo"><div class="fila__titulo">${p.nombre}</div><div class="fila__sub">${falta.length ? `Falta ${falta.join(', ')}` : 'Sin foto (si quieres)'}</div></div>
+        ${falta.length ? boton('Completar', { variante: 'secundario', chico: true, attrs: { 'data-que': p.id, 'aria-label': `Completar ${p.nombre}` } }) : ''}
+        ${sinFoto ? html`<label class="btn btn--secundario btn--chico ng-subir">${falta.length ? 'Foto' : 'Ponerle foto'}<input type="file" accept="image/*" data-foto="${p.id}" aria-label="Foto de ${p.nombre}"></label>` : ''}</div>`)}</div>`
       : html`<p class="texto-2">Todos tienen foto, costo y precio.</p>`}
       <div class="hoja__pie">${boton('Agregar otro producto', { attrs: { 'data-que': 'nuevo' } })}</div>`;
   };
@@ -87,14 +88,22 @@ async function deudas() {
 
 function celulares() {
   const faltan = clientesSinCelular(store.datos());
-  if (!faltan.length) { toast('Todos tus clientes ya tienen celular', { tipo: 'ok' }); return; }
+  if (!faltan.length) { toast(store.datos().clientes.length ? 'Todos tus clientes ya tienen celular' : 'Primero anota quién te debe', { tipo: 'ok' }); return; }
   abrirHoja({
     titulo: 'El celular de tus clientes',
     contenido: html`<form class="pila" novalidate>
       ${faltan.map((c) => campoTexto({ nombre: c.id, etiqueta: c.nombre, tipo: 'tel', placeholder: '300 123 4567', attrs: { autocomplete: 'off' } }))}
       <div class="hoja__pie">${boton('Guardar', { tipo: 'submit' })}</div></form>`,
     alAbrir: (el, cerrar) => alEnviar($('form', el), async (v) => {
-      const puestos = faltan.map((c) => [c.id, String(v[c.id] || '').replace(/\D/g, '')]).filter(([, telefono]) => telefono);
+      // Si alguno está mal no se guarda ninguno: se avisa en su campo.
+      const form = $('form', el), puestos = [], malos = [];
+      for (const c of faltan) {
+        const { numero, error } = leerCelular(v[c.id]);
+        const queja = error || (numero && !numero.startsWith('3') ? 'Un celular empieza por 3' : '') || (!numero && String(v[c.id] || '').trim() ? 'Escribe solo el número' : '');
+        const campo = form.elements.namedItem(c.id);
+        if (queja) { errorCampo(campo, queja); malos.push(campo); } else if (numero) puestos.push([c.id, numero]);
+      }
+      if (malos.length) { malos[0].focus(); return; }
       for (const [id, telefono] of puestos) await store.actualizar('clientes', id, { telefono });
       if (puestos.length) toast(puestos.length === 1 ? 'Celular guardado' : `${puestos.length} celulares guardados`, { tipo: 'ok' });
       cerrar();
@@ -111,11 +120,24 @@ async function guardar() {
     ${boton('Guardar una copia', { variante: 'secundario', bloque: true, attrs: { 'data-que': 'copia' } })}
     <p class="campo__ayuda">Es un archivo. Guárdalo fuera de este aparato y repítelo cada semana. No incluye las fotos.</p></div>`);
   if (que === 'google') ir('ajustes');
-  else if (que === 'copia') { guardarCopia(); repintar(); }
+  else if (que === 'copia' && await guardarCopia()) repintar();
 }
 
-const instalar = () => abrirHoja({ titulo: 'Instala la app', contenido: html`<div class="pila"><p>${comoInstalar()}</p>
-  ${/iPhone|iPad/.test(navigator.userAgent) && !esGoogle() ? html`<p class="banner banner--alerta">En iPhone, lo que ya anotaste aquí no pasa solo: guarda una copia y recupérala en la app instalada.</p>` : ''}</div>` });
+// En iPhone la app instalada guarda aparte de Safari: lo ya anotado pasa con la copia o con Google.
+export async function instalar() {
+  if (navigator.standalone !== false || esGoogle()) {
+    abrirHoja({ titulo: 'Instala la app', contenido: html`<div class="pila"><p>${comoInstalar()}</p>${navigator.standalone === false ? html`<p>Luego ábrela desde el ícono y entra con tu misma cuenta de Google.</p>` : ''}</div>` });
+    return;
+  }
+  const que = await escoger('Que no se borre nada', html`<div class="pila">
+    <p class="texto-2">Instálala una vez y ábrela siempre desde el ícono. Lo que ya anotaste pasa así:</p>
+    <div class="pila pila--chica"><p><strong>1.</strong> Guarda una copia.</p>${boton('Guardar una copia', { bloque: true, attrs: { 'data-que': 'copia' } })}</div>
+    <p><strong>2.</strong> En esta página, ${enIphone}.</p>
+    <p><strong>3.</strong> Abre el ícono nuevo, toca «Usar sin cuenta» y «Ya tengo una copia».</p>
+    <div class="pila pila--chica"><p class="texto-2">¿Prefieres no pasar copias? Con Google se guarda solo.</p>${boton('Entrar con Google', { variante: 'secundario', bloque: true, attrs: { 'data-que': 'google' } })}</div></div>`);
+  if (que === 'google') ir('ajustes');
+  else if (que === 'copia') { await guardarCopia(); await instalar(); } // vuelve a los pasos: faltan el 2 y el 3
+}
 
 // ---------- Aprende a usarla ----------
 
@@ -163,7 +185,7 @@ function usar() {
     alAbrir: (el, cerrar) => {
       const pintar = () => {
         const [titulo, texto, ejemplo] = LECCIONES[n];
-        montar($('[data-leccion]', el), html`<div class="pasos__ejemplo" aria-hidden="true" data-ejemplo></div>
+        montar($('[data-leccion]', el), html`<div class="pasos__ejemplo"><span class="pasos__rotulo">Ejemplo</span><div class="pasos__dibujo" aria-hidden="true" inert data-ejemplo></div></div>
           <div class="hilera hilera--entre"><h3>${titulo}</h3><span class="texto-2 pasos__van">${n + 1} de ${LECCIONES.length}</span></div><p>${texto}</p>`);
         el.querySelector('.hoja__cuerpo').scrollTop = 0; // en pantallas chicas la anterior pudo quedar rodada
         const e = ejemplo(), caja = $('[data-ejemplo]', el);
@@ -216,7 +238,7 @@ registrarPantalla('pasos', {
       delegar(cont, 'click', '[data-ir]', async (ev, el) => {
         if (completo || el.dataset.ir === 'ocultar') await marcar({ ocultos: true });
         if (el.dataset.ir === 'ocultar') toast('Los encuentras cuando quieras en Ajustes', { duracion: 5000 });
-        ir('inicio');
+        ir('inicio', {}, { reemplaza: true });
       }),
     ];
     return () => quitar.forEach((f) => f());

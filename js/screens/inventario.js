@@ -1,13 +1,13 @@
 // Compraventa: inventario, ficha del producto, compras y ventas (de contado y a crédito).
 import * as store from '../data/store.js';
-import { html, $, delegar, montar, toast, confirmar, leerFormulario, boton, cifra, etiqueta, fila, listaVacia, campoTexto, campoDinero, campoFecha, selector, segmentado, abrirHoja } from '../ui/ui.js';
-import { registrarPantalla, ir } from '../ui/router.js';
+import { html, $, delegar, montar, montarSiCambia, toast, confirmar, leerFormulario, boton, cifra, etiqueta, fila, listaVacia, campoTexto, campoDinero, campoFecha, selector, segmentado, abrirHoja } from '../ui/ui.js';
+import { registrarPantalla, ir, salir } from '../ui/router.js';
 import { ayuda } from '../ui/ayuda.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
 import { esFechaValida, formatoFecha, formatoCorto, hoy } from '../core/fechas.js';
 import { nuevoId } from '../data/esquema.js';
 import { normalizarNombre } from '../core/nota.js';
-import { calcularPorcentaje, calcularTotal, calcularCuota, validarPrestamo, cronograma, fechaCierre, estadoPrestamo } from '../core/prestamos.js';
+import { calcularPorcentaje, calcularTotal, calcularCuota, validarPrestamo, cronograma, fechaCierre, estadoPrestamo, crearPago } from '../core/prestamos.js';
 import * as anotar from '../core/anotar.js';
 import { palabrasCredito, negocioAlGuardar } from '../core/perfil.js';
 import {
@@ -43,6 +43,25 @@ export function cuentaPorDefecto(d = store.datos(), sentido = 'entra') {
   return (libres.find((c) => c.tipo === 'efectivo') || libres[0] || {}).id || null;
 }
 
+/** En una venta la plata suele llegar en billetes: efectivo, aunque lo último usado haya sido un banco. */
+const cuentaDeVenta = (d) => d.cuentas.find((c) => c.tipo === 'efectivo' && !c.archivada)?.id || cuentaPorDefecto(d);
+
+export function nombreRepetido(productos, nombre, id = null) {
+  const otro = productos.find((p) => p.id !== id && normalizarNombre(p.nombre) === normalizarNombre(nombre));
+  return otro ? `Ya tienes un producto con ese nombre${otro.archivado ? ' (está archivado)' : ''}` : '';
+}
+
+/** El que propone «+ Agregar otro producto»: uno que no esté en la venta, ojalá con unidades. */
+export function siguienteProducto(productos, movs, puestos) {
+  const libres = productos.filter((p) => !puestos.includes(p.id));
+  return libres.find((p) => estadoProducto(p, movs).unidades > 0) || libres[0] || null;
+}
+
+export function errorEntrada(entrada, total) {
+  if (!(entrada > 0) || entrada < total) return '';
+  return entrada > total ? 'La entrada no puede ser más que la venta' : 'Si pagó todo, escoge «De contado»';
+}
+
 export function opcionesClientes(d, vacio = 'Sin cliente') {
   return [{ valor: '', texto: vacio }, { valor: '__nuevo', texto: '+ Nuevo cliente' },
     ...d.clientes.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map((c) => ({ valor: c.id, texto: c.nombre }))];
@@ -68,9 +87,15 @@ export function conectarNuevoCliente(form, nombre = 'clienteId') {
 
 function cargarFotos(raiz) {
   for (const img of raiz.querySelectorAll('img[data-foto]')) {
-    store.urlFoto(img.dataset.foto).then((u) => {
-      if (u) img.src = u; else img.remove();
-    }).catch(() => img.remove());
+    // Una copia recuperada trae la foto anotada pero no el archivo: se ve como si no tuviera.
+    const sinArchivo = () => {
+      const caja = img.closest('.ng-foto');
+      if (!caja) { img.replaceWith(img.dataset.inicial); return; }
+      caja.classList.add('ng-foto--vacia');
+      $('[data-rotulo]', caja).textContent = 'Agregar foto';
+      img.remove();
+    };
+    store.urlFoto(img.dataset.foto).then((u) => { if (u) img.src = u; else sinArchivo(); }).catch(sinArchivo);
   }
 }
 
@@ -99,12 +124,13 @@ let busqueda = '';
 function filaProducto(p, est, d) {
   const foto = fotoDe(d, p.id);
   const sinStock = !p.propio && est.unidades <= 0;
+  const inicial = p.nombre.trim().charAt(0).toUpperCase();
   return fila({
     titulo: p.nombre,
     subtitulo: p.propio && est.unidades <= 0 ? 'Sin contar unidades' : sinStock ? 'No quedan' : `Quedan ${unidadesTexto(Math.max(0, est.unidades))}`,
     derecha: html`<div class="derecha">${p.precio > 0 ? html`<div class="negrita">${formatoPesos(p.precio)}</div>` : ''}${est.bajo ? etiqueta(sinStock ? 'Agotado' : 'Poco', sinStock ? 'peligro' : 'alerta') : ''}</div>`,
     ruta: `producto?id=${p.id}`,
-    avatar: foto ? html`<img class="ng-miniatura" data-foto="${foto.id}" alt="">` : p.nombre.trim().charAt(0).toUpperCase(),
+    avatar: foto ? html`<img class="ng-miniatura" data-foto="${foto.id}" data-inicial="${inicial}" alt="">` : inicial,
   });
 }
 
@@ -160,7 +186,7 @@ function renderInventario(cont) {
 function renderProducto(cont, { id } = {}) {
   const p = store.obtener('productos', id);
   if (!p) {
-    pintar(cont, listaVacia({ titulo: 'No encontramos este producto', accion: { texto: 'Ver inventario', ruta: 'inventario' } }));
+    salir();
     return;
   }
   const d = store.datos();
@@ -172,13 +198,15 @@ function renderProducto(cont, { id } = {}) {
   const gananciaVenta = new Map(est.ventas.map((v) => [v.movId, v.ganancia]));
   const sinStock = !p.propio && est.unidades <= 0;
   const tonoUnidades = sinStock ? 'ng-agotado' : est.bajo ? 'ng-bajo' : '';
+  // Sin compras no hay promedio: vale lo que se escribió en el producto.
+  const teCuesta = movs.some((m) => m.tipo === 'compra') ? Math.round(est.costoPromedio) : (p.costo || 0);
 
   const raiz = pintar(cont, html`
     <div class="pila pila--grande">
       <div class="ng-foto${foto ? '' : ' ng-foto--vacia'}">
         ${foto ? html`<img data-foto="${foto.id}" alt="Foto de ${p.nombre}">` : ''}
         <label class="btn btn--secundario btn--chico ng-foto__boton ng-subir">
-          ${foto ? 'Cambiar foto' : 'Agregar foto'}
+          <span data-rotulo>${foto ? 'Cambiar foto' : 'Agregar foto'}</span>
           <input type="file" accept="image/*" data-subir aria-label="Agregar foto del producto">
         </label>
       </div>
@@ -189,14 +217,17 @@ function renderProducto(cont, { id } = {}) {
         </div>
         <div class="ng-unidades"><span class="ng-unidades__n ${tonoUnidades}">${Math.max(0, est.unidades)}</span><span class="texto-2">${est.unidades === 1 ? 'unidad disponible' : 'unidades disponibles'}${p.propio ? ' · se vende aunque esté en 0' : ''}</span></div>
         <div class="ng-datos">
-          ${dato('Te cuesta', formatoPesos(Math.round(est.costoPromedio)), 'costo-promedio')}
+          ${dato('Te cuesta', formatoPesos(teCuesta), 'costo-promedio')}
           ${dato('Lo vendes a', p.precio > 0 ? formatoPesos(p.precio) : 'Sin precio')}
           ${dato('Has vendido', unidadesTexto(est.vendidas))}
           ${dato('Has ganado', formatoPesos(est.gananciaTotal), 'ganancia-venta')}
         </div>
         ${p.nota ? html`<p class="texto-2">${p.nota}</p>` : ''}
       </div>
-      ${!p.archivado ? boton('Vendí', { bloque: true, attrs: { 'data-accion': 'venta' } }) : ''}
+      ${!p.archivado ? html`<div class="pila pila--chica">
+        ${boton('Vendí', { bloque: true, attrs: { 'data-accion': 'venta' } })}
+        ${boton('Compré más', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'compra' } })}
+      </div>` : ''}
 
       <div class="pila pila--chica">
         <div class="seccion-titulo">Historial</div>
@@ -212,9 +243,9 @@ function renderProducto(cont, { id } = {}) {
       <details class="detalles"><summary>Más opciones</summary><div class="detalles__cuerpo pila">
       ${p.propio ? boton('Volver a contar unidades', { variante: 'texto', attrs: { 'data-accion': 'no-propio' } }) : ''}
       <div class="hilera hilera--envolver">
-        ${!p.archivado ? boton('Compré más', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'compra' } }) : ''}
         ${boton('Editar', { variante: 'secundario', icono: 'editar', chico: true, attrs: { 'data-accion': 'editar' } })}
         ${boton('Ajustar unidades', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'ajuste' } })}
+        ${foto ? boton('Quitar foto', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'quitar-foto' } }) : ''}
         ${boton(p.archivado ? 'Desarchivar' : 'Archivar', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'archivar' } })}
       </div>
       ${boton('Borrar', { variante: 'texto', bloque: true, icono: 'borrar', attrs: { 'data-borra': '1', 'data-accion': 'borrar' } })}
@@ -231,6 +262,10 @@ function renderProducto(cont, { id } = {}) {
       toast('Listo: vuelve a contar existencias', { tipo: 'ok' });
     },
     ajuste: () => abrirAjuste(id),
+    'quitar-foto': async () => {
+      if (!(await confirmar({ titulo: 'Quitar foto', mensaje: `¿Quitar la foto de «${p.nombre}»?`, aceptar: 'Quitar', peligro: true }))) return;
+      for (const f of d.fotos.filter((x) => x.productoId === id)) await store.borrar('fotos', f.id);
+    },
     archivar: async () => {
       const archivar = !p.archivado; // store.actualizar cambia el mismo objeto p
       await store.actualizar('productos', id, { archivado: archivar });
@@ -251,8 +286,6 @@ function renderProducto(cont, { id } = {}) {
           if (r.driveBorrado) await store.actualizar('fotos', f.id, { driveId: null, driveBorrado: false }); // se vuelve a subir
         }
       });
-      await pausa();
-      ir('inventario');
     },
   });
   cargarFotos(raiz);
@@ -277,6 +310,12 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
   const d = store.datos();
   const esSuelto = existente ? existente.suelto : suelto;
   const cuentas = opcionesCuentas(d);
+  // Con compras anotadas el costo sale de ellas: escribirlo aquí no cambiaría nada.
+  const conCompras = !!existente && d.movInventario.some((m) => m.productoId === id && m.tipo === 'compra');
+  const costoCompras = conCompras ? Math.round(estadoProducto(existente, d.movInventario).costoPromedio) : 0;
+  const campoPrecio = campoDinero({ nombre: 'precio', etiqueta: 'Lo vendes a', valor: existente?.precio || null });
+  // También al completar uno que se guardó sin decir cuántos había.
+  const pideUnidades = !existente || (!esSuelto && !d.movInventario.some((m) => m.productoId === id));
 
   return hojaForm({
     titulo: existente ? 'Editar producto' : esSuelto ? 'Nuevo artículo suelto' : 'Nuevo producto',
@@ -284,11 +323,14 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
     contenido: html`
       <form class="pila" novalidate>
         ${campoTexto({ nombre: 'nombre', etiqueta: 'Nombre', valor: existente?.nombre || '', requerido: true, placeholder: 'Ej: Cera para el pelo' })}
-        <div class="rejilla-2 bi-dos">
+        ${conCompras ? html`
+          <p class="texto-2">Te cuesta ${formatoPesos(costoCompras)} cada uno, según tus compras. Para corregirlo, toca la compra o la entrada en el Historial.</p>
+          ${campoPrecio}` : html`<div class="rejilla-2 bi-dos">
           ${campoDinero({ nombre: 'costo', etiqueta: 'Te cuesta cada uno', valor: existente?.costo || null })}
-          ${campoDinero({ nombre: 'precio', etiqueta: 'Lo vendes a', valor: existente?.precio || null })}
-        </div>
-        ${existente ? '' : campoTexto({ nombre: 'unidades', etiqueta: '¿Cuántos tienes hoy?', tipo: 'number', valor: '', placeholder: '0', attrs: { min: '0', step: '1', inputmode: 'numeric' } })}
+          ${campoPrecio}
+        </div>`}
+        <p class="campo__ayuda ng-vivo__mal${conCompras ? '' : ' derecha'}" data-pierde aria-live="polite"></p>
+        ${!pideUnidades ? '' : campoTexto({ nombre: 'unidades', etiqueta: '¿Cuántos tienes hoy?', tipo: 'number', valor: '', placeholder: '0', attrs: { min: '0', step: '1', inputmode: 'numeric' } })}
         <details class="detalles"><summary>Más opciones</summary><div class="detalles__cuerpo pila">
           ${existente ? '' : html`
             ${selector({ nombre: 'cuentaId', etiqueta: '¿De dónde salió la plata?', valor: '', opciones: [{ valor: '', texto: 'Ya los tenía (no descuenta nada)' }, ...cuentas] })}
@@ -314,25 +356,29 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
     form.addEventListener('input', actualizarTexto);
     form.addEventListener('change', actualizarTexto);
     actualizarTexto();
+    const avisarPerdida = () => {
+      const costo = conCompras ? costoCompras : (leerPesos(form.elements.namedItem('costo').value) || 0);
+      const precio = leerPesos(form.elements.namedItem('precio').value) || 0;
+      $('[data-pierde]', form).textContent = precio > 0 && precio < costo ? `Así pierdes ${formatoPesos(costo - precio)} en cada uno` : '';
+    };
+    form.addEventListener('input', avisarPerdida);
+    form.addEventListener('change', avisarPerdida);
+    avisarPerdida();
     alEnviar(form, async (v) => {
       const errores = {};
       const nombre = String(v.nombre || '').trim();
+      const repetido = nombreRepetido(store.datos().productos, nombre, id);
       if (!nombre) errores.nombre = 'Escribe el nombre';
-      const costo = Number.isInteger(v.costo) && v.costo > 0 ? v.costo : 0;
+      else if (repetido) errores.nombre = repetido;
+      const costo = conCompras ? (existente.costo || 0) : Number.isInteger(v.costo) && v.costo > 0 ? v.costo : 0;
       const precio = Number.isInteger(v.precio) && v.precio > 0 ? v.precio : 0;
       const minimo = esSuelto ? 0 : Math.max(0, entero(v.minimo) || 0);
-      const unidades = existente ? 0 : (esSuelto ? 1 : Math.max(0, entero(v.unidades) || 0));
-      if (!existente && unidades > 0 && costo < 1) errores.costo = esSuelto ? 'Escribe lo que te costó' : 'Escribe el costo por unidad para registrar tus unidades';
+      const unidades = !pideUnidades ? 0 : (esSuelto ? 1 : Math.max(0, entero(v.unidades) || 0));
+      if (unidades > 0 && costo < 1) errores.costo = esSuelto ? 'Escribe lo que te costó' : 'Escribe el costo por unidad para registrar tus unidades';
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
       const campos = { nombre, suelto: esSuelto, costo, precio, negocioId: negocioAlGuardar(null, existente, negocioDeProducto(d)), minimo, archivado: existente?.archivado || false, nota: v.nota || '' };
-      if (existente) {
-        await store.actualizar('productos', existente.id, campos);
-        toast('Cambios guardados', { tipo: 'ok' });
-        cerrar(existente.id);
-        return;
-      }
-      const p = await store.crear('productos', campos);
+      const p = existente ? await store.actualizar('productos', existente.id, campos) : await store.crear('productos', campos);
       if (unidades > 0) {
         await store.crear('movInventario', {
           productoId: p.id, tipo: 'compra', unidades, valor: costo * unidades, fecha: hoy(),
@@ -340,7 +386,7 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
           nota: v.cuentaId ? '' : 'Lo que ya tenía',
         });
       }
-      toast('¡Producto guardado!', { tipo: 'ok' });
+      toast(existente ? 'Cambios guardados' : '¡Producto guardado!', { tipo: 'ok' });
       cerrar(p.id);
     });
   });
@@ -418,10 +464,18 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
 /** Escribe la venta (y su préstamo, si lo trae). Si algo falla no queda nada anotado. */
 async function escribirVenta(venta, nota = '') {
   const hechos = [];
-  const deshacer = async () => { for (const [col, rid] of [...hechos].reverse()) await store.borrar(col, rid); };
+  // Un borrado que falle no deja sin borrar los demás.
+  const deshacer = async () => {
+    let fallo = null;
+    for (const [col, rid] of [...hechos].reverse()) await store.borrar(col, rid).catch((e) => { fallo = e; });
+    if (fallo) throw fallo;
+  };
+  // Se apunta antes de crear: si falla al guardar, el registro ya quedó en memoria y hay que quitarlo.
+  const crear = (col, campos) => { const id = campos.id || nuevoId(); hechos.push([col, id]); return store.crear(col, { ...campos, id }); };
   try {
-    if (venta.prestamo) hechos.push(['prestamos', (await store.crear('prestamos', venta.prestamo)).id]);
-    for (const mov of venta.movs) hechos.push(['movInventario', (await store.crear('movInventario', { ...mov, nota })).id]);
+    if (venta.prestamo) await crear('prestamos', venta.prestamo);
+    for (const mov of venta.movs) await crear('movInventario', { ...mov, nota });
+    if (venta.pago) await crear('pagos', venta.pago);
   } catch (e) {
     await deshacer().catch(() => {});
     throw e;
@@ -452,7 +506,7 @@ export async function guardarVentaContado({ lineas, cuentaId, fecha = hoy(), cli
   catch { return falloVenta(NO_GUARDO); }
 }
 
-export async function abrirVenta({ productoId = null, id = null } = {}) {
+export async function abrirVenta({ productoId = null, clienteId = '', id = null } = {}) {
   if (id) return abrirEditarVenta(id);
   if (!(await asegurarCuenta())) return null;
   const d = store.datos();
@@ -460,7 +514,7 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
   if (!productos.length) { toast('Primero agrega el producto.', { tipo: 'info' }); return abrirFormProducto(); }
   const aj = store.ajustes();
   const cuentas = opcionesCuentas(d);
-  const prodIni = productos.find((p) => p.id === productoId) || productos.find((p) => estadoProducto(p, d.movInventario).unidades > 0) || productos[0];
+  const prodIni = productos.find((p) => p.id === productoId) || siguienteProducto(productos, d.movInventario, []);
   const textoProd = (p) => { const u = Math.max(0, estadoProducto(p, d.movInventario).unidades); return p.propio ? `${p.nombre} (sin contar)` : `${p.nombre} (${u})`; };
   const hoyF = hoy();
   let ultimo = 'porcentaje';
@@ -485,9 +539,13 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
         ${boton('+ Agregar otro producto', { variante: 'texto', attrs: { 'data-agregar': '1' } })}
         <div class="ng-total" data-total aria-live="polite" hidden></div>
         ${segmentado({ nombre: 'cobro', etiqueta: '¿Cómo te pagan?', valor: 'contado', opciones: [{ valor: 'contado', texto: 'De contado' }, { valor: 'fiado', texto: 'Después' }, { valor: 'cuotas', texto: 'En cuotas' }] })}
-        <div data-solo="contado">${selector({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: cuentaPorDefecto(d) || '', opciones: cuentas })}</div>
+        <div data-solo="contado">${selector({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
         <div class="pila" data-cliente-arriba></div>
-        <div data-solo="fiado" hidden>${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: '' })}</div>
+        <div class="pila" data-solo="fiado" hidden>
+          ${campoDinero({ nombre: 'entrada', etiqueta: '¿Dio algo de entrada?', valor: null })}
+          <div data-cuenta-entrada hidden>${selector({ nombre: 'cuentaEntrada', etiqueta: '¿A dónde entró?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
+          ${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: '' })}
+        </div>
         <div class="ng-plan bi-frec" data-solo="cuotas" hidden>
           <div class="rejilla-2 bi-dos">
             ${campoDinero({ nombre: 'totalDevolver', etiqueta: 'Total que pagará', valor: null })}
@@ -498,10 +556,11 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
             ${campoTexto({ nombre: 'numCuotas', etiqueta: 'Cuántas cuotas', tipo: 'number', valor: 3, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
             ${campoFecha({ nombre: 'fechaPrimeraCuota', etiqueta: 'Primera cuota', valor: '' })}
           </div>
+          <p class="campo__ayuda">¿Dio entrada? Anótala después con «Abonó»: cubre las primeras cuotas.</p>
         </div>
         <div class="tarjeta tarjeta--plana ng-vivo" data-resumen aria-live="polite"></div>
-        <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
-          <div data-cliente-abajo>${selector({ nombre: 'clienteId', etiqueta: 'Cliente', valor: '', opciones: opcionesClientes(d, 'Sin cliente') })}</div>
+        <details class="detalles"${clienteId ? html` open` : ''}><summary>Más datos</summary><div class="detalles__cuerpo pila">
+          <div data-cliente-abajo>${selector({ nombre: 'clienteId', etiqueta: 'Cliente', valor: clienteId, opciones: opcionesClientes(d, 'Sin cliente') })}</div>
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: hoyF, requerido: true })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: '' })}
         </div></details>
@@ -515,8 +574,17 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
     const ponerDinero = (n, val) => { const c = F(n); if (c) c.value = val == null ? '' : formatoMiles(val); };
     const prodDe = (pid) => store.obtener('productos', pid);
     let primeraManual = false;
-    const propios = new Set(); // «Lo hago yo: vender igual»: se marca en el producto solo si la venta se guarda
-    const conPropio = (p) => (p && propios.has(p.id) ? { ...p, propio: true } : p);
+    const propios = new Set(); // «Vender igual»: queda anotado solo si la venta se guarda
+    const hay = (p) => estadoProducto(p, store.datos().movInventario).unidades;
+    const costoUno = (p) => Math.round(estadoProducto(p, store.datos().movInventario).costoPromedio) || p.costo || 0;
+    // Con costo, lo que falta entra como «Lo que ya tenía» y la ganancia es la de verdad. Sin costo no se puede: se vende sin contar unidades.
+    const conPropio = (p) => (p && propios.has(p.id) && !costoUno(p) ? { ...p, propio: true } : p);
+    const faltan = (p) => lineas.filter((l) => l.productoId === p.id).reduce((s, l) => s + (l.unidades || 0), 0) - hay(p);
+    const entradas = () => [...propios].map(prodDe).filter((p) => p && !p.propio && costoUno(p) && lineas.some((l) => l.productoId === p.id) && faltan(p) > 0).map((p) => ({
+      productoId: p.id, tipo: 'compra', unidades: faltan(p), valor: faltan(p) * costoUno(p), fecha: F('fecha').value || hoy(),
+      cuentaId: null, clienteId: null, prestamoId: null, negocioId: p.negocioId, nota: 'Lo que ya tenía',
+    }));
+    const movs = () => [...store.datos().movInventario, ...entradas().map((e, i) => ({ ...e, id: `__e${i}`, createdAt: '8' }))]; // antes que la venta
 
     // Pasa lo escrito en pantalla al arreglo `lineas` (antes de repintar o de calcular).
     const leerLineas = () => {
@@ -534,7 +602,7 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
     // Valores en pesos y unidades ya limpios, con las líneas del mismo producto juntas.
     const lineasValidas = () => leerLineas().filter((l) => prodDe(l.productoId)).map((l) => ({ producto: conPropio(prodDe(l.productoId)), unidades: l.unidades, valor: l.valor || 0 }));
     const total = () => lineasValidas().reduce((s, l) => s + l.valor, 0);
-    const costoDe = (p, u) => costoVenta(p, store.datos().movInventario, u, F('fecha').value || hoy());
+    const costoDe = (p, u) => costoVenta(p, movs(), u, F('fecha').value || hoy());
     const plan = () => ({ totalDevolver: din('totalDevolver') || 0, numCuotas: entero(F('numCuotas').value) || 0, frecuencia: leerFormulario(form).frecuencia || 'mensual', fechaPrimeraCuota: F('fechaPrimeraCuota').value || undefined });
     const armar = (m) => {
       const ls = juntarLineas(lineasValidas());
@@ -549,6 +617,7 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
       const lugar = $(m === 'contado' ? '[data-cliente-abajo]' : '[data-cliente-arriba]', form);
       if (campoCli.parentElement !== lugar) lugar.append(campoCli);
       F('clienteId').options[0].textContent = m === 'contado' ? 'Sin cliente' : 'Elige un cliente';
+      $('[data-cuenta-entrada]', form).hidden = !(din('entrada') > 0);
       // Precio sugerido de cada línea (solo si la persona no escribió un valor a mano).
       const mt = /^(prod|uni|val)-(\d+)$/.exec(origen || '');
       if (mt) {
@@ -592,15 +661,16 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
         const hueco = $(`[data-oferta="${l.k}"]`, form);
         const p = conPropio(prodDe(l.productoId));
         if (!hueco || !p) continue;
-        const sinNada = estadoProducto(p, store.datos().movInventario).unidades <= 0;
-        montar(hueco, !sinNada ? html`` : p.propio ? html`<span class="texto-3">Se vende sin contar unidades.</span>`
-          : boton('Vender igual, sin contar unidades', { variante: 'secundario', bloque: true, attrs: { 'data-propio': p.id } }));
+        const n = faltan(p);
+        montarSiCambia(hueco, n <= 0 ? html`` : p.propio ? html`<span class="texto-3">Se vende sin contar unidades.</span>`
+          : propios.has(p.id) ? html`<span class="texto-3">Se ${n === 1 ? 'anota' : 'anotan'} ${n} más que ya tenías, a ${formatoPesos(costoUno(p))} cada una.</span>`
+            : boton('Vender igual', { variante: 'secundario', bloque: true, attrs: { 'data-propio': p.id } }));
       }
       if (!ls.length || !ls.every((l) => l.unidades >= 1 && l.valor >= 1)) { montar(caja, html`<span class="texto-2">Escribe cuántos y el valor.</span>`); return; }
       const filas = [];
       let costo = 0;
       for (const l of juntarLineas(ls)) {
-        const disp = estadoProducto(l.producto, store.datos().movInventario).unidades;
+        const disp = estadoProducto(l.producto, movs()).unidades;
         costo += costoDe(l.producto, l.unidades);
         if (!l.producto.propio && l.unidades > disp) filas.push(filaVivo(`Disponibles de ${l.producto.nombre}`, unidadesTexto(Math.max(0, disp)), 'ng-vivo__mal'));
       }
@@ -636,7 +706,8 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
       if (propio) { propios.add(propio.dataset.propio); mostrarErroresSeguro(form, {}); resumen(); }
       if (t?.closest('[data-agregar]')) {
         leerLineas();
-        const p = prodIni;
+        const p = siguienteProducto(productos, store.datos().movInventario, lineas.map((l) => l.productoId));
+        if (!p) { toast('Ya pusiste todos tus productos'); return; }
         lineas.push({ k: sig++, productoId: p.id, unidades: 1, valor: p.precio || null, manual: false });
         pintarLineas(); sincronizar('init');
       }
@@ -653,7 +724,7 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
       const m = v.cobro || 'contado';
       const ls = juntarLineas(lineasValidas());
       const clienteId = v.clienteId === '__nuevo' ? '' : (v.clienteId || '');
-      const val = validarCarrito({ lineas: ls, movs: store.datos().movInventario, modo: m === 'contado' ? 'contado' : 'credito', cuentaId: v.cuentaId || null, clienteId, fecha: v.fecha });
+      const val = validarCarrito({ lineas: ls, movs: movs(), modo: m === 'contado' ? 'contado' : 'credito', cuentaId: v.cuentaId || null, clienteId, fecha: v.fecha });
       // Los errores por producto se muestran en la primera línea de ese producto.
       const errores = {};
       for (const [k, msg] of Object.entries(val.errores)) {
@@ -673,14 +744,25 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
           for (const k of ['totalDevolver', 'numCuotas', 'valorCuota', 'fechaPrimeraCuota', 'frecuencia']) if (pv.errores[k]) errores[k === 'valorCuota' ? 'numCuotas' : k] = pv.errores[k];
         }
       }
+      const total = ls.reduce((s, l) => s + l.valor, 0);
+      const entrada = m === 'fiado' && v.entrada > 0 ? v.entrada : 0;
+      if (entrada) {
+        const mal = errorEntrada(entrada, total);
+        if (mal && total > 0) errores.entrada = mal;
+        if (v.fecha > hoy()) errores.fecha = 'La fecha no puede ser futura';
+      }
       for (const k of Object.keys(errores)) F(k)?.closest('details')?.setAttribute('open', '');
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
       const conCosto = ls.map((l) => ({ ...l, costo: costoDe(l.producto, l.unidades) }));
       const nota = v.nota || '';
-      const marcados = ls.map((l) => l.producto.id).filter((pid) => propios.has(pid) && !store.obtener('productos', pid)?.propio);
+      const marcados = ls.filter((l) => l.producto.propio && !store.obtener('productos', l.producto.id)?.propio).map((l) => l.producto.id);
       const marcar = async (propio) => { for (const pid of marcados) await store.actualizar('productos', pid, { propio }); };
       await marcar(true);
+      const nuevas = [];
+      for (const e of entradas()) nuevas.push((await store.crear('movInventario', e)).id);
+      if (nuevas.length) await pausa(2); // la entrada va antes que la venta
+      const quitar = async () => { for (const id of nuevas) await store.borrar('movInventario', id); await marcar(false); };
       let venta = null;
       let hecho;
       if (m === 'contado') {
@@ -689,20 +771,22 @@ export async function abrirVenta({ productoId = null, id = null } = {}) {
         venta = candidato
           ? { movs: candidato.movs.map((x, i) => ({ ...x, costo: conCosto[i].costo })), prestamo: candidato.prestamo }
           : crearVentaCarrito({ lineas: conCosto, ids: { movIds: conCosto.map(() => nuevoId()), prestamoId: nuevoId() }, modo: m, cuentaId: null, clienteId, fecha: v.fecha, plan: null, ajustes: aj, fechaCobro: v.fechaCobro || null });
+        if (entrada) venta.pago = crearPago({ prestamoId: venta.prestamo.id, valor: entrada, fecha: v.fecha, cuentaId: v.cuentaEntrada });
         hecho = await escribirVenta(venta, nota).then((r) => ({ ok: true, ...r }), () => falloVenta(NO_GUARDO));
       }
-      if (!hecho.ok) { await marcar(false); toast(hecho.error, { tipo: 'error', duracion: 5000 }); return; }
+      if (!hecho.ok) { await quitar(); toast(hecho.error, { tipo: 'error', duracion: 5000 }); return; }
       const valor = conCosto.reduce((s, x) => s + x.valor, 0);
       const ganancia = valor - conCosto.reduce((s, x) => s + x.costo, 0);
       const sinCosto = conCosto.every((x) => !x.costo);
       let texto;
       if (m === 'contado') texto = ganancia >= 0 && !sinCosto ? `¡Venta anotada! Ganaste ${formatoPesos(ganancia)}` : `¡Venta anotada! ${formatoPesos(valor)}`;
+      else if (entrada) texto = `¡Venta anotada! Quedó debiendo ${formatoPesos(valor - entrada)}`;
       else if (m === 'fiado') texto = '¡Venta anotada! Quedó en tu cartera';
       else texto = '¡Venta a cuotas anotada! Quedó en tu cartera';
       const ref = venta ? { prestamoId: venta.prestamo.id } : { movIds: hecho.ids };
       const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
       const enlace = { texto: venta ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
-      avisoConDeshacer(texto, async () => { await hecho.deshacer(); await marcar(false); }, 'ok', enlace);
+      avisoConDeshacer(texto, async () => { await hecho.deshacer(); await quitar(); }, 'ok', enlace);
       cerrar(hecho.ids[0]);
     });
   });
@@ -718,11 +802,14 @@ async function abrirEditarVenta(id) {
   const productos = d.productos.filter((p) => !p.archivado || p.id === editado.productoId).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   if (!productos.length) { toast('Primero agrega el producto.', { tipo: 'info' }); return abrirFormProducto(); }
   const textoProd = (p) => (p.propio ? `${p.nombre} (sin contar)` : `${p.nombre} (${Math.max(0, estadoProducto(p, d.movInventario).unidades)})`);
+  const nombreDe = (x) => store.obtener('productos', x.productoId)?.nombre || 'Producto';
+  const otros = grupoDeVenta(editado).filter((x) => x.id !== id).map(nombreDe);
 
   return hojaForm({
     titulo: 'Editar venta',
     contenido: html`
       <form class="pila" novalidate>
+        ${otros.length ? html`<p class="texto-2">En esta venta también iba ${otros.join(', ')}. Aquí cambias solo ${nombreDe(editado)}.</p>` : ''}
         ${selector({ nombre: 'productoId', etiqueta: 'Producto (los que tienes)', valor: editado.productoId, opciones: productos.map((p) => ({ valor: p.id, texto: textoProd(p) })), requerido: true })}
         <div class="rejilla-2 bi-dos">
           ${campoTexto({ nombre: 'unidades', etiqueta: '¿Cuántos?', tipo: 'number', valor: editado.unidades || 1, requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
@@ -738,6 +825,7 @@ async function abrirEditarVenta(id) {
         ${boton('Enviar recibo por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-recibo': '1' } })}
         ${puedeDevolver(editado) ? boton('Devolvió una parte', { variante: 'secundario', bloque: true, attrs: { 'data-devolvio': '1' } }) : ''}
         ${boton('Borrar venta', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-eliminar': '1' } })}
+        <p class="campo__ayuda">¿Quedó debiendo? Bórrala y anótala otra vez con «Después».</p>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
@@ -773,7 +861,7 @@ async function abrirEditarVenta(id) {
     });
     $('[data-devolvio]', form)?.addEventListener('click', async () => { cerrar(null); await pausa(); abrirDevolucion(id); });
     $('[data-eliminar]', form).addEventListener('click', async () => {
-      if (!(await confirmar({ titulo: 'Borrar venta', mensaje: `¿Borrar esta venta de ${formatoPesos(editado.valor)}? Las unidades vuelven al inventario y la plata sale de la cuenta.`, aceptar: 'Borrar', peligro: true }))) return;
+      if (!(await confirmar({ titulo: 'Borrar venta', mensaje: `${otros.length ? `Se borra solo ${nombreDe(editado)}, por ${formatoPesos(editado.valor)}; lo demás de la venta queda.` : `¿Borrar esta venta de ${formatoPesos(editado.valor)}?`} Las unidades vuelven al inventario y la plata sale de la cuenta.`, aceptar: 'Borrar', peligro: true }))) return;
       await store.borrar('movInventario', id);
       borradoConDeshacer('Venta borrada', () => store.actualizar('movInventario', id, { deleted: false }));
       cerrar(null);
@@ -825,7 +913,7 @@ function verVentaCredito(m) {
         </div>
         ${cuotasVenta.length ? html`<div class="pila pila--chica">${cuotasVenta.map((q) => html`<div class="fila__linea"><span>Cuota ${q.n} · ${formatoCorto(q.fecha)} · ${formatoPesos(q.monto)}</span> ${q.estado === 'pagada' ? etiqueta('Pagada', 'ok') : q.estado === 'vencida' ? etiqueta('Atrasada', 'peligro') : etiqueta('Falta pagar', 'neutro')}</div>`)}</div>` : ''}
         ${porDevolver(store.datos(), m.prestamoId, hoy()) > 0 ? html`<div class="banner banner--alerta pila pila--chica"><div>Te falta devolverle ${formatoPesos(porDevolver(store.datos(), m.prestamoId, hoy()))}</div>${boton('Ya se los devolví', { bloque: true, attrs: { 'data-ya-devolvi': '1' } })}</div>` : ''}
-        <p class="texto-2">Los pagos y la mora se manejan en la venta.</p>
+        <p class="texto-2">Los pagos y el recargo se manejan en la venta.</p>
         ${prestamo ? boton(abonos.length ? 'Ver abonos ▸' : 'Ver la venta', { bloque: true, attrs: { 'data-ver': '1' } }) : ''}
         ${prestamo?.estado === 'activo' && puedeDevolver(m) ? boton('Devolvió algo', { variante: 'secundario', bloque: true, attrs: { 'data-devolvio': '1' } }) : ''}
         ${boton(abonos.length ? 'Borrar venta y sus abonos' : 'Borrar venta', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-borrar': '1' } })}

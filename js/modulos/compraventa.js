@@ -6,8 +6,8 @@ import { ir } from '../ui/router.js';
 registrarModulo({
   id: 'compraventa', orden: 20,
   registrar: [
-    { clave: 'venta', signo: '+', texto: 'Vendí', principal: 3, abrir: () => abrirVenta() },
-    { clave: 'compra', signo: '−', texto: 'Compré mercancía', abrir: () => abrirCompra() },
+    { clave: 'venta', signo: '+', texto: 'Vendí', principal: 3, abrir: ({ producto, cliente }) => abrirVenta({ productoId: producto, clienteId: cliente }) },
+    { clave: 'compra', signo: '−', texto: 'Compré mercancía', abrir: ({ producto }) => abrirCompra({ productoId: producto }) },
   ],
   editar: {
     movInventario: (id) => abrirEditarMov(id),

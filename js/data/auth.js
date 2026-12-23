@@ -9,23 +9,40 @@ export function disponible() {
   return GOOGLE_CLIENT_ID !== '';
 }
 
+let cargando = null;
 function cargarGIS() {
   if (globalThis.google?.accounts?.oauth2) return Promise.resolve();
-  return new Promise((ok, mal) => {
+  return cargando ??= new Promise((ok, mal) => {
     const s = document.createElement('script');
     s.src = 'https://accounts.google.com/gsi/client';
     s.async = true;
     s.onload = () => ok();
-    s.onerror = () => { const e = new Error('No se pudo cargar Google (¿sin internet?)'); e.status = 0; mal(e); };
+    s.onerror = () => { cargando = null; mal(sinRed()); };
     document.head.appendChild(s);
   });
 }
 
-// Pide un token. Se resuelve con la respuesta o se rechaza con Error (.tipo = tipo de error de Google).
+/** Antes del toque: si lo de Google se demora en cargar, el iPhone ya no deja abrir su ventana. */
+export function preparar() {
+  if (disponible() && globalThis.navigator?.onLine !== false) cargarGIS().catch(() => {});
+}
+
+// Lo que se le dice a la persona según lo que responda Google.
+const QUEJAS = {
+  popup_failed_to_open: 'El navegador frenó la ventana de Google. Toca otra vez',
+  popup_closed: 'Se cerró la ventana de Google antes de terminar. Toca otra vez',
+  timeout: 'Google no respondió. Toca otra vez',
+  access_denied: 'Google no recibió tu permiso. Toca otra vez y acéptalo',
+  sin_permiso: 'Faltó marcar la casilla de Google Drive. Toca otra vez y márcala',
+};
+const queja = (tipo) => Object.assign(new Error(QUEJAS[tipo] || 'No se completó la entrada con Google. Toca otra vez'), { tipo });
+const sinRed = () => Object.assign(new Error('No hay conexión con Google. Revisa el internet y toca otra vez'), { status: 0 });
+
+// Pide un token. Se resuelve con la respuesta o se rechaza con Error (.tipo = tipo de error de Google; .message ya es para la persona).
 async function pedirToken(prompt) {
   await cargarGIS();
   return new Promise((ok, mal) => {
-    const limite = setTimeout(() => mal(Object.assign(new Error('Google no respondió'), { tipo: 'timeout' })), prompt === '' ? 15000 : 180000);
+    const limite = setTimeout(() => mal(queja('timeout')), 180000);
     cliente = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID,
       scope: SCOPE,
@@ -33,11 +50,11 @@ async function pedirToken(prompt) {
       ...(sesionGuardada()?.email ? { login_hint: sesionGuardada().email } : {}),
       callback: (r) => {
         clearTimeout(limite);
-        if (r.error) return mal(Object.assign(new Error(r.error_description || r.error), { tipo: r.error }));
-        if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) return mal(Object.assign(new Error('Falta el permiso para guardar en tu Drive'), { tipo: 'sin_permiso' }));
+        if (r.error) return mal(queja(r.error));
+        if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) return mal(queja('sin_permiso'));
         ok(r);
       },
-      error_callback: (e) => { clearTimeout(limite); mal(Object.assign(new Error('No se completó el inicio con Google'), { tipo: e?.type || 'error' })); },
+      error_callback: (e) => { clearTimeout(limite); mal(queja(e?.type || 'error')); },
     });
     cliente.requestAccessToken({ prompt });
   });
@@ -57,14 +74,9 @@ export function token() {
 }
 
 // Llamar SOLO desde un toque del usuario: la ventana de Google la bloquean los navegadores si no.
-export async function renovar({ interactivo = false } = {}) {
-  let r;
-  try {
-    r = await pedirToken(interactivo ? 'select_account' : '');
-  } catch (e) {
-    if (interactivo && e.tipo !== 'popup_closed' && e.tipo !== 'timeout') throw e;
-    return null;
-  }
+// Va con la cuenta de esta sesión (login_hint) y sin volver a preguntar cuál; `elegir`: la última vez salió otra.
+export async function renovar({ elegir = false } = {}) {
+  const r = await pedirToken(elegir ? 'select_account' : '');
   // Si eligió otra cuenta de Google, no se usa: subiría los datos de esta sesión al Drive de un tercero.
   const esperado = sesionGuardada()?.email;
   if (esperado) {
@@ -72,7 +84,7 @@ export async function renovar({ interactivo = false } = {}) {
     try {
       const u = await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + r.access_token } });
       correo = u.ok ? String((await u.json()).user?.emailAddress || '').toLowerCase() : '';
-    } catch { throw Object.assign(new Error('Sin conexión con Google'), { status: 0 }); }
+    } catch { throw sinRed(); }
     if (correo !== esperado) throw Object.assign(new Error('Elegiste otra cuenta de Google'), { tipo: 'otra_cuenta' });
   }
   return guardarToken(r);
@@ -88,7 +100,7 @@ export async function iniciarSesion() {
   let r;
   try {
     r = await fetch('https://www.googleapis.com/drive/v3/about?fields=user', { headers: { Authorization: 'Bearer ' + t } });
-  } catch { throw Object.assign(new Error('Sin conexión con Google'), { status: 0 }); }
+  } catch { throw sinRed(); }
   if (!r.ok) throw Object.assign(new Error('Google no dejó leer tu cuenta'), { status: r.status });
   const u = (await r.json()).user || {};
   const sesion = { email: String(u.emailAddress || '').toLowerCase(), nombre: u.displayName || u.emailAddress || '' };
@@ -98,10 +110,15 @@ export async function iniciarSesion() {
   return sesion;
 }
 
-// No se revoca el permiso en Google: es por identificador, y otras apps del mismo dueño lo comparten. El token se olvida y vence solo.
-export function cerrarSesion() {
+/** Google dijo que este token ya no sirve: el próximo toque pide otro. */
+export function olvidarToken() {
   actual = null;
   try { sessionStorage.removeItem('finanzas-al-korte.token'); } catch { /* nada que borrar */ }
+}
+
+// No se revoca el permiso en Google: es por identificador, y otras apps del mismo dueño lo comparten. El token se olvida y vence solo.
+export function cerrarSesion() {
+  olvidarToken();
   localStorage.removeItem('finanzas-al-korte.ultimaSync'); // era de esta cuenta, no de la próxima
   localStorage.removeItem('finanzas-al-korte.sesion');
   localStorage.removeItem('finanzas-al-korte.modo');

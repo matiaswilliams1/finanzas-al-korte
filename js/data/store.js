@@ -113,9 +113,11 @@ export async function pasarA(perfil) {
     for (const id of await db.claves(bd, 'fotos')) await db.escribir(destino, 'fotos', [[id, await db.leer(bd, 'fotos', id)]]);
     fotos = await db.claves(destino, 'fotos');
     r = await db.actualizarKv(destino, (guardado, pg) => {
-      const unido = unirDocumentos(guardado ? migrar(guardado) : documentoVacio(), doc);
+      const suyo = guardado ? migrar(guardado) : documentoVacio();
+      const mio = sinCuentasRepetidas(doc, suyo, ''); // sin cambiar fechas: lo de esa cuenta pudo cambiar después en Google
+      const unido = unirDocumentos(suyo, mio);
       const pu = { ...pg, 'ajustes:ajustes': unido.ajustes.updatedAt };
-      for (const col of COLECCIONES) for (const x of doc.colecciones[col]) pu[`${col}:${x.id}`] = x.updatedAt;
+      for (const col of COLECCIONES) for (const x of mio.colecciones[col]) pu[`${col}:${x.id}`] = x.updatedAt;
       return { unido, pu, pares: [['doc', unido], ['pendientes', pu]] };
     });
   } catch (e) { destino.close(); throw e; }
@@ -298,12 +300,12 @@ const BASICAS = ['cuentas', 'clientes', 'prestamos', 'pagos', 'movimientos', 'pr
 
 // Devuelve la copia lista para usar, o lanza con el motivo. No cambia nada.
 export function validarCopia(copia) {
-  if (!copia || copia.app !== 'finanzas-al-korte') throw new Error('Ese archivo no es una copia de Finanzas al Korte');
+  if (!copia || copia.app !== 'finanzas-al-korte') throw new Error('Ese archivo no es una copia de Finanzas al Korte. No se cambió nada');
   // Una copia a la que le falte una lista o un identificador borraría datos al recuperarla.
   const cols = copia.colecciones || {};
   const mal = BASICAS.some((c) => !Array.isArray(cols[c])) || Object.entries(cols).some(([c, l]) => COLECCIONES.includes(c)
     && (!Array.isArray(l) || l.some((r) => !r || typeof r.id !== 'string' || !r.id || (!r.deleted && imposible(c, r)))));
-  if (mal || registrosDanados(copia)) throw new Error('Esa copia de Finanzas al Korte está dañada. No se cargó nada: usa otra copia.');
+  if (mal || registrosDanados(copia)) throw new Error('Esa copia está dañada. No se cambió nada: usa otra copia');
   return migrar(copia);
 }
 
@@ -313,7 +315,10 @@ export function compararCopia(copia) {
   const { cambios, traeViejo, doc: queda } = volverADocumento(doc, c, copia.ajustes || {});
   const fuera = new Set([...queda.colecciones.clientes, ...queda.colecciones.productos].filter((r) => r.deleted).map((r) => r.id));
   const fotos = doc.colecciones.fotos.filter((f) => !f.deleted && (fuera.has(f.clienteId) || fuera.has(f.productoId))).length;
-  return { cambios, traeViejo, fotos };
+  // Sin nada anotado todavía. Las cuentas las pone la guía: solo cuenta una con saldo que la copia no traiga.
+  const enCopia = new Set(c.colecciones.cuentas.filter((r) => !r.deleted).map((r) => r.id));
+  const vacia = BASICAS.every((x) => (x === 'cuentas' ? cache.cuentas.every((r) => !r.saldoInicial || enCopia.has(r.id)) : !cache[x].length));
+  return { cambios, traeViejo, fotos, vacia };
 }
 
 // Reemplaza el documento y sus pendientes de una sola vez; si no se puede guardar, queda como estaba.

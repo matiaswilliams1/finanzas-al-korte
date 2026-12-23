@@ -1,7 +1,7 @@
 // Formulario de préstamo: nuevo, editar, completar (importados) y renovar. Calcula en vivo.
 import * as store from '../data/store.js';
 import {
-  html, $, toast, celebrar, leerFormulario, boton, campoDinero, campoFecha, campoTexto, selector, segmentado, crudo, montar,
+  html, $, toast, celebrar, leerFormulario, boton, campoDinero, campoFecha, campoTexto, selector, segmentado, crudo, montarSiCambia, confirmar,
 } from '../ui/ui.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
 import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
@@ -27,6 +27,8 @@ const entero = (s) => {
   return Number.isFinite(n) ? n : null;
 };
 const fmtPct = (n) => (n == null ? '' : String(n).replace('.', ','));
+/** Cuántas cuotas salen si sabe de cuánto es cada una. */
+export const cuotasPara = (total, valor) => (total > 0 && valor > 0 ? Math.max(1, Math.ceil(total / valor)) : null);
 const enlaceAviso = (p, hoyF) => {
   const mensajes = [p.importado // venía de antes: no es un préstamo de hoy
     ? { clave: 'cuenta', titulo: 'Estado de cuenta', texto: textoEstadoCuenta(store.datos(), p.clienteId, hoyF), ref: { clienteId: p.clienteId } }
@@ -80,19 +82,21 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
           <div data-hoy>${campoTexto({ nombre: 'porcentaje', etiqueta: esVenta ? 'o % de recargo' : 'o % de ganancia', valor: fmtPct(pctIni), placeholder: 'Ej: 20', attrs: { inputmode: 'decimal' } })}</div>
         </div>
         <div data-frec class="bi-frec">${segmentado({ nombre: 'frecuencia', etiqueta: '¿Cada cuánto paga?', valor: v.frecuencia, opciones: [{ valor: 'diaria', texto: 'Diario' }, { valor: 'semanal', texto: 'Semanal' }, { valor: 'quincenal', texto: 'Quincenal' }, { valor: 'mensual', texto: 'Mensual' }] })}</div>
-        <div data-cuotas>${campoTexto({ nombre: 'numCuotas', etiqueta: '¿En cuántas cuotas?', valor: v.numCuotas ?? '', tipo: 'number', requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}</div>
+        <div class="rejilla-2 bi-dos" data-cuotas>
+          ${campoTexto({ nombre: 'numCuotas', etiqueta: '¿En cuántas cuotas?', valor: v.numCuotas ?? '', tipo: 'number', requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
+          ${campoDinero({ nombre: 'valorCuota', etiqueta: 'o de cuánto cada una', valor: v.valorCuota ?? null })}
+        </div>
+        <label class="hilera toque"><input type="checkbox" name="abierto" ${v.abierto ? crudo('checked') : ''}> <span>Me abona cuando pueda (sin cuotas ni fecha)</span></label>
+        <div data-cuando ${v.abierto ? '' : crudo('hidden')}>${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: v.fechaCobro || '' })}</div>
         ${sinCuenta ? '' : html`<div data-hoy>${selector({ nombre: 'cuentaId', etiqueta: '¿De cuál cuenta sale?', valor: cuentaIni, opciones: [{ valor: '', texto: 'Elige una cuenta' }, ...cuentas] })}</div>`}
         ${conCuando ? html`<p class="campo__ayuda" data-antes>Suma a tu cartera y no se descuenta de ninguna cuenta: esa plata ya la habías entregado.</p>` : ''}
         <p class="bi-linea" data-linea aria-live="polite"></p>
         <details class="detalles" data-mas><summary>Más opciones</summary><div class="pila">
-        <label class="hilera"><input type="checkbox" name="abierto" ${v.abierto ? crudo('checked') : ''}> <span>Me abona cuando pueda (sin cuotas ni fecha)</span></label>
-        <div data-cuando ${v.abierto ? '' : crudo('hidden')}>${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: v.fechaCobro || '' })}</div>
-        <div data-cuotas>${campoDinero({ nombre: 'valorCuota', etiqueta: 'Valor de la cuota', valor: v.valorCuota ?? null })}</div>
         <div class="rejilla-2">
           ${campoFecha({ nombre: 'fechaInicio', etiqueta: 'Fecha de inicio', valor: v.fechaInicio, requerido: true })}
           <div data-primera>${campoFecha({ nombre: 'fechaPrimeraCuota', etiqueta: 'Primera cuota', valor: v.fechaPrimeraCuota, requerido: true })}</div>
         </div>
-        <div class="pila pila--chica" data-recargo><label class="hilera"><input type="checkbox" name="cobrarRecargo" ${(v.mora?.porcentaje ?? 0) > 0 ? crudo('checked') : ''}> <span>Cobrar recargo si se atrasa</span></label>
+        <div class="pila pila--chica" data-recargo><label class="hilera"><input type="checkbox" name="cobrarRecargo" ${(v.mora?.porcentaje ?? 0) > 0 ? crudo('checked') : ''}> <span>Cobrar recargo si no termina a tiempo</span></label>
         <div class="texto-2" data-recargo-linea></div></div>
         <div class="tarjeta tarjeta--plana p-resumen-vivo" data-resumen aria-live="polite"></div>
         <details class="detalles" data-avanzadas>
@@ -128,10 +132,15 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
     const rotular = (n, t) => { F(n).labels[0].textContent = `${t}\u00a0*`; };
 
     let ultimo = existente ? 'total' : 'porcentaje';
-    let cuotaManual = !!existente && existente.valorCuota !== calcularCuota({ totalDevolver: existente.totalDevolver, numCuotas: existente.numCuotas });
-    let primeraManual = !!existente;
+    // De «cuántas» y «de cuánto», manda lo último que escribió: el otro se calcula.
+    let manda = existente?.valorCuota && existente.valorCuota !== calcularCuota({ totalDevolver: existente.totalDevolver, numCuotas: existente.numCuotas }) ? 'valor' : 'num';
+    let totalAntes = din('totalDevolver');
+    let conPct = pctIni != null;
+    const primeraDe = (c) => {
+      try { return normalizarPrestamo({ ...c, entregado: 0, totalDevolver: 1, numCuotas: 1, valorCuota: 1, fechaPrimeraCuota: undefined }, aj).fechaPrimeraCuota || ''; } catch (e) { return ''; }
+    };
+    let primeraManual = !!existente && primeraDe(existente) !== existente.fechaPrimeraCuota; // si nunca se movió a mano, sigue a la fecha de inicio
     let moraTocada = !!existente || !!viejo;
-    let frecTocada = !!existente || !!viejo;
     let autoTotal = !existente; // C20: Total = monto mientras no toquen Total ni %
     const NOM_PERIODO = { unica: 'una sola vez', semanal: 'cada semana', mensual: 'cada mes' };
 
@@ -154,7 +163,7 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
         entregado: prestado(),
         totalDevolver: din('totalDevolver') || 0,
         numCuotas: entero(F('numCuotas').value) || 0,
-        valorCuota: din('valorCuota') || 0,
+        valorCuota: Math.min(din('valorCuota') || 0, din('totalDevolver') || Infinity), // una cuota no pasa de lo que debe
         frecuencia: f.frecuencia || 'diaria',
         fechaInicio: f.fechaInicio || '',
         fechaPrimeraCuota: f.fechaPrimeraCuota || '',
@@ -168,12 +177,8 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
     };
 
     const primeraAuto = () => {
-      const c = armar();
-      if (!esFechaValida(c.fechaInicio)) return;
-      try {
-        const p = normalizarPrestamo({ ...c, entregado: 0, totalDevolver: 1, numCuotas: 1, valorCuota: 1, fechaPrimeraCuota: undefined }, aj);
-        if (p?.fechaPrimeraCuota) F('fechaPrimeraCuota').value = p.fechaPrimeraCuota;
-      } catch (e) { /* se queda lo que haya */ }
+      const f = primeraDe(armar());
+      if (f) F('fechaPrimeraCuota').value = f;
     };
 
     const resumen = () => {
@@ -181,8 +186,8 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       const linea = $('[data-linea]', form); // lo esencial del plan, sin abrir «Más opciones»
       linea.textContent = '';
       const c = armar();
-      if (!(c.totalDevolver > 0 && c.numCuotas >= 1 && c.valorCuota >= 1 && esFechaValida(c.fechaInicio) && esFechaValida(c.fechaPrimeraCuota))) {
-        montar(caja, html`<span class="texto-2">Llena el total, las cuotas y las fechas para ver el resumen.</span>`);
+      if (!(c.totalDevolver > 0 && c.numCuotas >= 1 && c.numCuotas <= 1000 && c.valorCuota >= 1 && c.totalDevolver > c.valorCuota * (c.numCuotas - 1) && esFechaValida(c.fechaInicio) && esFechaValida(c.fechaPrimeraCuota))) {
+        montarSiCambia(caja, html`<span class="texto-2">Llena el total, las cuotas y las fechas para ver el resumen.</span>`);
         return;
       }
       try {
@@ -196,23 +201,22 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
         const tasa = tasaReal(p);
         const tv = tasaVisible(p, tasa);
         linea.textContent = `${c.numCuotas} cuota${c.numCuotas === 1 ? '' : 's'} de ${formatoPesos(c.valorCuota)}${cierre ? ` · termina el ${formatoFecha(cierre)}` : ''}`;
-        montar(caja, html`
+        montarSiCambia(caja, html`
           <div class="pila pila--chica">
             <div class="hilera hilera--entre"><span class="texto-2">Total a devolver</span><span class="negrita">${formatoPesos(c.totalDevolver)}</span></div>
             ${base > 0 && ganancia > 0 ? html`<div class="hilera hilera--entre"><span class="texto-2">Ganancia</span><span class="negrita">${formatoPesos(ganancia)}${pct != null ? ` (${fmtPct(pct)} %)` : ''}</span></div>` : ''}
             <div class="hilera hilera--entre"><span class="texto-2">Cuotas</span><span class="negrita">${c.numCuotas} de ${formatoPesos(c.valorCuota)}${ultima !== c.valorCuota ? ` (la última, ${formatoPesos(ultima)})` : ''}</span></div>
             <div class="hilera hilera--entre"><span class="texto-2">Cierre estimado</span><span class="negrita">${cierre ? formatoFecha(cierre) : '—'}</span></div>
-            <div class="texto-2">${c.mora.porcentaje > 0 ? `Mora si se atrasa: ${fmtPct(c.mora.porcentaje)} % ${NOM_PERIODO[c.mora.periodicidad] || 'cada mes'} sobre ${c.mora.base === 'total' ? 'el total' : 'el saldo'} (puedes cambiarla abajo)` : 'Sin mora si se atrasa'}</div>
+            <div class="texto-2">${c.mora.porcentaje > 0 ? `Recargo si debe después del ${formatoFecha(cierre)}: ${fmtPct(c.mora.porcentaje)} % ${NOM_PERIODO[c.mora.periodicidad] || 'cada mes'} sobre ${c.mora.base === 'total' ? 'el total' : 'el saldo'} (se cambia abajo)` : 'Sin recargo si se atrasa'}</div>
             ${tv.corto && base > 0 && !(yaDebia() && !ganancia) ? html`<div class="hilera hilera--entre"><span class="texto-2">Ganas</span><span class="negrita">${tv.textoCorto.replace(/^Ganas /, '')}</span></div>`
               : tv.mensualTexto && ganancia > 0 ? html`<div class="hilera hilera--entre"><span class="texto-2">Interés real</span><span class="negrita">${tv.mensualTexto} mensual</span></div><details class="n-detalles"><summary>Más detalles</summary><div class="hilera hilera--entre"><span class="texto-2">Interés real al año</span><span class="negrita">${tv.anualTexto}</span></div></details>` : ''}
           </div>`);
       } catch (e) {
-        montar(caja, html`<span class="texto-2">Revisa los datos para ver el resumen.</span>`);
+        montarSiCambia(caja, html`<span class="texto-2">Revisa los datos para ver el resumen.</span>`);
       }
     };
 
     const sincronizar = (origen) => {
-      if (origen === 'cuando' && !existente) { F('entregado').value = ''; F('porcentaje').value = ''; autoTotal = !yaDebia() && !din('totalDevolver'); }
       if (conCuando) {
         form.querySelectorAll('[data-hoy]').forEach((e) => { e.hidden = yaDebia(); });
         $('[data-antes]', form).hidden = !yaDebia();
@@ -222,8 +226,11 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (origen === 'totalDevolver') ultimo = 'total';
       if (origen === 'porcentaje') ultimo = 'porcentaje';
       if (origen === 'totalDevolver' || origen === 'porcentaje') autoTotal = false;
-      const entr = din('entregado') || 0;
+      const oculto = yaDebia() && !sabido; // «Ya me debía»: lo prestado está escondido y no se toca
+      const entr = oculto ? 0 : din('entregado') || 0;
       const base = entr + arrastre;
+      // Al editar, cambiar lo prestado conserva el % que tenía.
+      if (origen === 'entregado' && existente && !esVenta && conPct) ultimo = 'porcentaje';
       if (autoTotal && (origen === 'entregado' || origen === 'init')) {
         ponerDinero('totalDevolver', base > 0 ? base : null);
         F('porcentaje').value = base > 0 ? '0' : '';
@@ -231,24 +238,17 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       let total = din('totalDevolver');
       const pct = num(F('porcentaje').value);
       if (ultimo === 'total') {
-        if (origen !== 'porcentaje') {
+        if (origen !== 'porcentaje' && !oculto) {
           F('porcentaje').value = (total != null && base > 0) ? fmtPct(calcularPorcentaje({ entregado: entr, arrastre, totalDevolver: total })) : '';
         }
-      } else if (origen !== 'totalDevolver' && pct != null && base > 0) {
+      } else if (['entregado', 'porcentaje'].includes(origen) && pct != null && base > 0) {
+        // Solo aquí: recalcular por otro cambio movería pesos por el redondeo del %.
         ponerDinero('totalDevolver', calcularTotal({ entregado: entr, arrastre, porcentaje: pct }));
         total = din('totalDevolver');
       }
-      // Antes de tocar la frecuencia: su «change» vuelve a pasar por aquí y borraría la marca.
+      if (origen === 'totalDevolver' || origen === 'porcentaje') conPct = F('porcentaje').value !== '';
       if (origen === 'moraPorcentaje' || origen === 'cobrarRecargo') moraTocada = true;
       if (origen === 'cobrarRecargo') F('moraPorcentaje').value = F('cobrarRecargo').checked ? fmtPct(aj.moraDefecto?.porcentaje || 5) : '0';
-      if (origen === 'frecuencia') frecTocada = true;
-      // Sin intereses lo normal es pagar una vez al mes: «Mensual» mientras no hayan elegido otra.
-      // X54: si el total sube (ya hay intereses), vuelve a la de siempre.
-      if (!existente && !viejo && !frecTocada) {
-        const quiere = total > 0 && base > 0 && total <= base ? 'mensual' : v.frecuencia;
-        const m = form.querySelector(`input[name="frecuencia"][value="${quiere}"]`);
-        if (m && !m.checked) { m.checked = true; m.dispatchEvent(new Event('change', { bubbles: true })); frecTocada = false; }
-      }
       if (!moraTocada && total > 0 && base > 0) {
         const sin = total <= base;
         F('moraPorcentaje').value = sin ? '0' : fmtPct(v.mora?.porcentaje ?? 0);
@@ -258,14 +258,20 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (linea) {
         const m = armar().mora;
         linea.hidden = !F('cobrarRecargo').checked;
-        linea.textContent = `${fmtPct(m.porcentaje)} % · ${NOM_PERIODO[m.periodicidad] || 'cada mes'} · sobre ${m.base === 'total' ? 'el total' : 'el saldo'}`;
+        linea.textContent = `Empieza cuando pase la última cuota: ${fmtPct(m.porcentaje)} % ${NOM_PERIODO[m.periodicidad] || 'cada mes'} sobre ${m.base === 'total' ? 'el total' : 'el saldo'}`;
       }
-      if (origen === 'valorCuota') cuotaManual = !!F('valorCuota').value.trim();
       if (origen === 'fechaPrimeraCuota') primeraManual = !!F('fechaPrimeraCuota').value;
-      if (!cuotaManual && origen !== 'valorCuota') {
-        const t = din('totalDevolver'); const n = entero(F('numCuotas').value);
-        ponerDinero('valorCuota', (t > 0 && n >= 1) ? calcularCuota({ totalDevolver: t, numCuotas: n }) : null);
+      if (origen === 'valorCuota') manda = 'valor';
+      if (origen === 'numCuotas') manda = 'num';
+      const t = din('totalDevolver');
+      if (origen === 'numCuotas' || origen === 'valorCuota' || t !== totalAntes || (manda === 'num' && !din('valorCuota'))) {
+        if (manda === 'valor') F('numCuotas').value = cuotasPara(t, din('valorCuota')) ?? '';
+        else {
+          const n = entero(F('numCuotas').value);
+          ponerDinero('valorCuota', (t > 0 && n >= 1) ? calcularCuota({ totalDevolver: t, numCuotas: n }) : null);
+        }
       }
+      totalAntes = t;
       if (!primeraManual && ['fechaInicio', 'frecuencia', 'saltar', 'init'].includes(origen)) primeraAuto();
       const ab = F('abierto').checked;
       for (const sel of ['[data-cuotas]', '[data-frec]', '[data-primera]', '[data-recargo]', '[data-resumen]', '[data-linea]', '[data-avanzadas]']) { for (const e of form.querySelectorAll(sel)) e.hidden = ab; }
@@ -325,18 +331,31 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (yaDebia()) { delete errores.entregado; if (errores.totalDevolver) errores.totalDevolver = 'Escribe cuánto te debe'; }
       if (errores.entregado && !viejo && !esVenta) errores.entregado = 'Escribe cuánto le prestaste';
       if (viejo && arrastre > 0 && !c.entregado) delete errores.entregado; // renovar sin plata nueva es válido
+      // Cuotas: un solo error y en el campo que la persona llena.
+      if (c.abierto) delete errores.valorCuota;
+      else if (!c.numCuotas) {
+        delete errores.valorCuota;
+        if (din('valorCuota') > 0 && errores.totalDevolver) delete errores.numCuotas;
+        else errores.numCuotas = 'Escribe en cuántas cuotas o de cuánto es cada una';
+      } else if (c.numCuotas > 1000 || errores.valorCuota === 'Con esa cuota sobran cuotas') {
+        delete errores.valorCuota;
+        errores.numCuotas = 'Son demasiadas cuotas: revisa de cuánto es cada una';
+      }
       if (Object.keys(errores).length) {
         // Lo que falta puede estar escondido: se abre para que se vea.
         for (const k of Object.keys(errores)) { let x = F(k)?.closest?.('details'); while (x) { x.open = true; x = x.parentElement.closest('details'); } }
         mostrarErroresSeguro(form, errores); return;
       }
       mostrarErroresSeguro(form, {});
-      if (!existente && c.entregado > 0 && c.cuentaId) {
-        const id = await elegirCuenta({ cuentaId: c.cuentaId, valor: c.entregado });
+      // Al editar solo se pregunta si sale de la cuenta más plata que antes.
+      const salia = existente?.cuentaId && existente.cuentaId === c.cuentaId ? existente.entregado || 0 : 0;
+      if (c.cuentaId && c.entregado > salia) {
+        const id = await elegirCuenta({ cuentaId: c.cuentaId, valor: c.entregado, anterior: salia });
         if (!id) return;
         c.cuentaId = id; if (F('cuentaId')) F('cuentaId').value = id;
         candidato.cuentaId = id;
       }
+      if (existente?.importado === true && c.cuentaId && c.entregado > 0 && !(await confirmar({ titulo: 'Sale plata de tu cuenta', mensaje: `Lo cambiaste a préstamo nuevo: van a salir ${formatoPesos(c.entregado)} de ${store.obtener('cuentas', c.cuentaId)?.nombre || 'tu cuenta'}.`, aceptar: 'Sí, descontar' }))) return;
 
       if (viejo) {
         const n = await store.crear('prestamos', candidato);
@@ -365,7 +384,7 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       } else {
         const n = await store.crear('prestamos', candidato);
         const sale = n.entregado > 0 && store.obtener('cuentas', n.cuentaId);
-        toast(sale ? `Prestaste ${formatoPesos(n.entregado)} de ${sale.nombre}` : yaDebia() ? `Anotado: te debe ${formatoPesos(n.totalDevolver)}` : 'Préstamo anotado', { tipo: 'ok', duracion: 5000, enlace: enlaceAviso(n, hoyF), accion: { texto: 'Deshacer', alTocar: async () => { await store.borrar('prestamos', n.id); toast('Listo, se deshizo'); } } });
+        toast(sale ? `Prestaste ${formatoPesos(n.entregado)} de ${sale.nombre}` : yaDebia() ? `Anotado: te debe ${formatoPesos(n.totalDevolver)}` : 'Préstamo anotado', { tipo: 'ok', duracion: 5000, enlace: enlaceAviso(n, hoyF), accion: { texto: 'Deshacer', alTocar: async () => { await store.borrar('prestamos', n.id); toast(`Se borró ese préstamo: ${formatoPesos(n.totalDevolver)}`); } } });
         cerrar(n.id);
       }
     });

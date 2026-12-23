@@ -1,5 +1,5 @@
 // Unión de documentos por registro (módulo puro). Gana el updatedAt más reciente; nunca se pierde un id.
-import { COLECCIONES, VERSION_ESQUEMA, FECHA_FABRICA } from './esquema.js';
+import { COLECCIONES, VERSION_ESQUEMA, FECHA_FABRICA, nuevoId } from './esquema.js';
 import { unirEdiciones } from '../core/deudas.js';
 
 function estable(v) {
@@ -106,21 +106,46 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
 
 const nombreCuenta = (c) => `${String(c.nombre || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()}|${c.tipo || ''}`;
 
-// Cuentas de `local` que solo repiten una de `otro` (mismo nombre y tipo, sin ningún movimiento ni referencia):
-// quedan borradas para no sumar la plata dos veces. Devuelve `local` u otra copia; no muta.
+// La primera vez que se juntan dos aparatos. Devuelve `local` u otra copia; no muta. `en` vacío: nada cambia de fecha.
+// - Cuenta de `local` que solo repite una de `otro` (mismo nombre y tipo, sin ningún movimiento ni referencia): queda
+//   borrada, para no sumar la plata dos veces.
+// - Dos cuentas que nacieron por separado con el mismo id (la guía lo pone fijo) y otro saldo: manda la de `otro`. Si la de
+//   aquí ya tiene movimientos, sigue aparte («Efectivo 2») con todo lo suyo: así no se pierde la plata de ninguna.
 export function sinCuentasRepetidas(local, otro, en = new Date().toISOString()) {
+  const suyas = (otro.colecciones?.cuentas || []).filter((c) => !c.deleted);
+  if (!suyas.length) return local;
+  const porId = new Map(suyas.map((c) => [c.id, c]));
   const ids = new Set((local.colecciones.cuentas || []).map((c) => c.id));
-  const nuevas = (otro.colecciones?.cuentas || []).filter((c) => !c.deleted && !ids.has(c.id));
-  if (!nuevas.length) return local;
+  const nuevas = suyas.filter((c) => !ids.has(c.id));
   const resto = JSON.stringify([local.ajustes, Object.entries(local.colecciones).filter(([c]) => c !== 'cuentas').map(([, l]) => l.filter((r) => !r.deleted))]);
+  const usada = (c) => resto.includes(JSON.stringify(c.id));
+  const aparte = []; // [id viejo, id nuevo], como van en el texto del registro
   let cambio = false;
-  const cuentas = local.colecciones.cuentas.map((c) => {
-    if (c.deleted || resto.includes(JSON.stringify(c.id))) return c;
+  const cuentas = local.colecciones.cuentas.flatMap((c) => {
+    if (c.deleted) return [c];
+    const misma = porId.get(c.id);
+    if (misma) {
+      if (misma.createdAt === c.createdAt || misma.saldoInicial === c.saldoInicial || misma.saldoPorPoner || c.saldoPorPoner) return [c];
+      cambio = true;
+      const queda = { ...misma, updatedAt: en || misma.updatedAt };
+      if (!usada(c)) return [queda];
+      const id = nuevoId();
+      aparte.push([JSON.stringify(c.id), JSON.stringify(id)]);
+      return [queda, { ...c, id, nombre: `${c.nombre} 2`, updatedAt: en || c.updatedAt }];
+    }
+    if (usada(c)) return [c];
     const i = nuevas.findIndex((o) => nombreCuenta(o) === nombreCuenta(c) && !(o.saldoPorPoner && !c.saldoPorPoner)); // un saldo escrito aquí no se cambia por uno sin poner
-    if (i < 0) return c;
+    if (i < 0) return [c];
     nuevas.splice(i, 1);
     cambio = true;
-    return { ...c, deleted: true, updatedAt: en };
+    return [{ ...c, deleted: true, updatedAt: en || c.updatedAt }];
   });
-  return cambio ? { ...local, colecciones: { ...local.colecciones, cuentas } } : local;
+  if (!cambio) return local;
+  const conLaNueva = (r) => {
+    const antes = JSON.stringify(r);
+    const texto = aparte.reduce((t, [viejo, nuevo]) => t.replaceAll(viejo, nuevo), antes);
+    return texto === antes ? r : { ...JSON.parse(texto), updatedAt: en || r.updatedAt };
+  };
+  const demas = aparte.length ? Object.fromEntries(Object.entries(local.colecciones).map(([c, l]) => [c, l.map(conLaNueva)])) : local.colecciones;
+  return { ...local, colecciones: { ...demas, cuentas } };
 }

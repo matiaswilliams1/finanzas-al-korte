@@ -1,10 +1,10 @@
 // La ventana para mandarle algo al cliente: la imagen (recibo) y el mensaje. El último toque en WhatsApp es de la persona.
 import * as store from '../data/store.js';
-import { html, $, $$, montar, toast, abrirHoja, boton, segmentado } from '../ui/ui.js';
+import { html, $, $$, montar, toast, abrirHoja, boton, segmentado, campoTexto, errorCampo } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { pintarRecibo } from '../ui/recibo.js';
 import { recibo } from '../core/recibo.js';
-import { enlaceWhatsAppLibre, nombreSaludo } from '../core/clientes.js';
+import { enlaceWhatsApp, enlaceWhatsAppLibre, leerCelular, nombreSaludo } from '../core/clientes.js';
 import { hoy } from '../core/fechas.js';
 import { guardarFotoProducto } from './fotos.js';
 
@@ -18,12 +18,15 @@ export function abrirEnviar(clienteId, mensajes) {
   let turno = 0; // solo pinta la última opción que se escogió
   let url = ''; let listo = null; // { archivo, png, compartir }
   const liberar = () => { if (url) URL.revokeObjectURL(url); url = ''; listo = null; };
+  let telefono = c?.telefono;
+  const sinCelular = !!c && !enlaceWhatsApp(c.telefono, '');
   const imprimiendo = (si) => document.body.classList.toggle('imprimiendo-recibo', si);
 
   const h = abrirHoja({
     titulo: c ? `Enviarle a ${c.nombre}` : 'Enviar recibo',
     contenido: html`
       ${mensajes.length > 1 ? html`<div class="ev-opciones">${segmentado({ nombre: 'que', etiqueta: 'Qué mandarle', valor: m.clave, opciones: mensajes.map((x) => ({ valor: x.clave, texto: x.titulo })) })}</div>` : ''}
+      ${sinCelular ? campoTexto({ nombre: 'celular', etiqueta: `Celular de ${nombreSaludo(c.nombre, c.trato)}`, tipo: 'tel', placeholder: '300 123 4567', ayuda: 'No lo tienes anotado. Escríbelo y queda guardado' }) : ''}
       <p class="texto-2" data-armando role="status"></p>
       <img class="ev-img" data-img alt="" hidden>
       <div class="ev-foto" data-falta></div>
@@ -40,8 +43,25 @@ export function abrirEnviar(clienteId, mensajes) {
         principal.textContent = compartir ? 'Enviar imagen' : 'Copiar imagen y abrir WhatsApp';
         $('[data-ayuda]', el).textContent = compartir
           ? `En WhatsApp, escoge ${c ? `a ${nombreSaludo(c.nombre, c.trato)}` : 'el chat'}: va la imagen con el mensaje.`
-          : 'La imagen queda copiada: pégala en el chat con Ctrl + V.';
+          : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`;
       };
+
+      // Sin `await`: el iPhone solo deja abrir WhatsApp o compartir en el mismo instante del toque.
+      const tomarCelular = () => {
+        const inp = $('[name="celular"]', el);
+        if (!inp) return true;
+        const { numero, error } = leerCelular(inp.value);
+        if (error) { errorCampo(inp, error); inp.focus(); return false; }
+        if (numero && numero !== telefono) {
+          telefono = numero;
+          store.actualizar('clientes', c.id, { telefono }).catch(() => toast('No se pudo guardar el celular', { tipo: 'error' }));
+        }
+        return true;
+      };
+      $('[data-texto]', el).addEventListener('click', (ev) => {
+        if (!tomarCelular()) { ev.preventDefault(); return; }
+        ev.currentTarget.href = enlaceWhatsAppLibre(telefono, m.texto);
+      });
 
       async function mostrar() {
         const mio = ++turno;
@@ -49,7 +69,7 @@ export function abrirEnviar(clienteId, mensajes) {
         img.hidden = true; img.removeAttribute('src'); falta.replaceChildren();
         imprimir.hidden = true; principal.disabled = true; armando.hidden = false; armando.textContent = 'Armando la imagen…';
         rotulo(tactil && !!navigator.canShare);
-        $('[data-texto]', el).href = enlaceWhatsAppLibre(c?.telefono, m.texto);
+        $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, m.texto);
         try {
           const r = recibo(store.datos(), m.ref, hoy());
           const lienzo = await pintarRecibo(r, store.urlFoto);
@@ -83,6 +103,7 @@ export function abrirEnviar(clienteId, mensajes) {
       });
 
       principal.addEventListener('click', async () => {
+        if (!tomarCelular()) return;
         const { archivo, png, compartir } = listo;
         const bajar = (aviso) => { descargarArchivo(archivo.name, archivo, archivo.type); toast(aviso, { tipo: 'error', duracion: 8000 }); };
         principal.disabled = true;
@@ -91,7 +112,7 @@ export function abrirEnviar(clienteId, mensajes) {
             await navigator.share({ files: [archivo], text: m.texto }); // sin esperas antes: el navegador exige el toque
             cerrar();
           } else {
-            const chat = enlaceWhatsAppLibre(c?.telefono, m.texto);
+            const chat = enlaceWhatsAppLibre(telefono, m.texto);
             try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })]); }
             catch { bajar('No se pudo copiar: la imagen quedó en Descargas. Adjúntala en el chat.'); }
             window.open(chat, '_blank', 'noopener');

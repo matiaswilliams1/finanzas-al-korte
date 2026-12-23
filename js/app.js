@@ -3,8 +3,9 @@ import * as store from './data/store.js';
 import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
 import * as registro from './modulos/registro.js';
-import { iniciarRouter, alCambiarRuta, repintar, atras } from './ui/router.js';
+import { iniciarRouter, alCambiarRuta, repintar, atras, irPestana } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
+import { subirAGoogle } from './screens/copia.js'; // fijo, no con import(): la ventana de Google debe abrirse en el mismo toque
 
 // Pantallas y módulos se cargan por separado con import(): si uno falla, el resto de la app sigue.
 const PANTALLAS = [
@@ -16,7 +17,7 @@ const SIN_MARCO = new Set(['entrada']); // pantalla completa: sin barra ni naveg
 
 const PILL = { // [color, texto corto para el celular]
   sincronizado: ['ok', 'Guardado'], pendiente: ['pendiente', 'Falta subir'], subiendo: ['pendiente', 'Subiendo…'],
-  'sin-conexion': ['off', 'Sin internet'], reconectar: ['pendiente', 'Guardar'], 'otra-cuenta': ['error', 'Otra cuenta'],
+  'sin-conexion': ['off', 'Sin internet'], reconectar: ['pendiente', 'Conectar'], 'otra-cuenta': ['error', 'Otra cuenta'],
   error: ['error', 'Reintentar'], 'actualizar-app': ['error', 'Actualizar'],
 };
 
@@ -46,6 +47,11 @@ function pintarEsqueleto(perfil) {
     </div>
     <nav class="pestanas" id="pestanas" aria-label="Pantallas"></nav>`);
   $('#btn-atras').addEventListener('click', () => atras());
+  delegar($('#pestanas'), 'click', '.pestana', (ev, a) => {
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return; // abrir en otra pestaña del navegador
+    ev.preventDefault();
+    irPestana(a.getAttribute('href').slice(2));
+  });
 }
 
 // La hoja «Anotar» se carga al tocar: si falla, la app sigue y se avisa.
@@ -84,7 +90,8 @@ function pintarIndicador(est) {
   if (!b || !p) return;
   b.hidden = false;
   b.className = `pill pill--${p[0]}`;
-  montar(b, html`<span class="pill__largo">${est.mensaje}</span><span class="pill__corto">${p[1]}</span>`);
+  const corto = est.tipo === 'reconectar' && est.pendientes ? 'Subir a Google' : p[1];
+  montar(b, html`<span class="pill__largo">${est.mensaje}</span><span class="pill__corto">${corto}</span>`);
   b.title = est.mensaje;
   b.setAttribute('aria-label', est.mensaje);
 }
@@ -143,7 +150,7 @@ async function arrancar() {
 
   if (!perfil) { // sin modo elegido: solo la pantalla de entrada
     if (location.hash !== '#/entrada') history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
-    window.addEventListener('hashchange', () => { if (location.hash !== '#/entrada') location.hash = '#/entrada'; });
+    window.addEventListener('hashchange', () => { if (location.hash !== '#/entrada') location.replace('#/entrada'); });
     iniciarRouter({ inicial: 'entrada' });
     return;
   }
@@ -164,9 +171,7 @@ async function arrancar() {
   sync.iniciar();
   pintarIndicador(sync.estado());
   sync.suscribir(pintarIndicador);
-  $('#indicador')?.addEventListener('click', () => {
-    sync.sincronizar({ interactivo: true }).catch(() => toast('No se pudo guardar en Google. Intenta de nuevo', { tipo: 'error' }));
-  });
+  $('#indicador')?.addEventListener('click', subirAGoogle);
 
   const aplicarLetra = () => document.documentElement.classList.toggle('letra-grande', !!store.ajustes()?.letraGrande);
   aplicarLetra();

@@ -5,7 +5,9 @@ import { NEGOCIOS_GUIA } from '../data/esquema.js';
 import { registrarPantalla, ir } from '../ui/router.js';
 import { html, montar, boton, campoDinero, campoTexto, errorCampo, toast, $, $$ } from '../ui/ui.js';
 import { normalizarNombre } from '../core/nota.js';
+import { leerPesos, revisarPesos } from '../core/dinero.js';
 import { conectarBancos, alEnviar } from './cuentas.js';
+import { recuperar } from './copia.js';
 
 // Id fijo por nombre: la misma cuenta creada en dos aparatos es una sola al unirlos. El efectivo conserva el de la versión 1.
 export const idCuentaGuia = (nombre) => {
@@ -26,13 +28,19 @@ async function guardar(cuentas, vende) {
   await store.guardarAjustes({ guia: 'hecha', modulos: { prestamos: true, compraventa: vende } });
 }
 
+// Lo escrito aquí no se pierde al volver atrás, recargar o ir a «Pegar mi lista».
+const leerBorrador = () => { try { return JSON.parse(sessionStorage.getItem('finanzas-al-korte.guia')) || {}; } catch { return {}; } };
+const botarBorrador = () => { try { sessionStorage.removeItem('finanzas-al-korte.guia'); } catch { /* sin almacenamiento */ } };
+// En blanco no es $0: queda por poner.
+const cuenta = (nombre, tipo, valor) => ({ nombre, tipo, saldoInicial: valor || 0, ...(valor === null ? { saldoPorPoner: true } : {}) });
+
 registrarPantalla('guia', {
   titulo: 'Empecemos',
   pestaña: 'inicio',
   vivo: false, // tiene campos a medio escribir: no se repinta sola
   render(cont) {
     // Con cuentas ya puestas, o mientras se busca en Google, llenar esto las repetiría.
-    if (store.datos().cuentas.some((c) => !c.archivada) || !sync.yaBusco()) { queueMicrotask(() => ir('inicio')); return; }
+    if (store.datos().cuentas.some((c) => !c.archivada) || !sync.yaBusco()) { queueMicrotask(() => ir('inicio', {}, { reemplaza: true })); return; }
     montar(cont, html`<div class="n-guia"><form class="pila pila--grande" novalidate>
       <div><h1>¿Cuánta plata tienes hoy?</h1><p class="texto-2">Con esto sale tu Capital General.</p></div>
       ${campoDinero({ nombre: 'efectivo', etiqueta: 'En efectivo' })}
@@ -45,6 +53,7 @@ registrarPantalla('guia', {
       <div class="pila">
         ${boton('Empezar', { tipo: 'submit', bloque: true })}
         ${boton('Pegar mi lista', { variante: 'secundario', bloque: true, attrs: { 'data-nota': true } })}
+        <label class="btn btn--texto btn--bloque ng-subir">Ya tengo una copia<input type="file" accept=".json,application/json" data-copia aria-label="Ya tengo una copia"></label>
       </div>
     </form></div>`);
     const form = $('form', cont);
@@ -52,6 +61,23 @@ registrarPantalla('guia', {
     const puestos = $('[data-bancos]', form);
     const filas = () => $$('[data-puesto]', puestos);
     let n = 0;
+    const poner = (nombre, valor = '') => {
+      const caja = document.createElement('div');
+      caja.dataset.puesto = nombre;
+      montar(caja, campoDinero({ nombre: `banco${n++}`, etiqueta: `¿Cuánto hay en ${nombre}?` }));
+      $('input', caja).value = valor;
+      puestos.append(caja);
+    };
+    const anotarBorrador = () => {
+      const b = { efectivo: form.elements.efectivo.value, vende: form.elements.vende.checked, bancos: filas().map((x) => [x.dataset.puesto, $('input', x).value]) };
+      try { sessionStorage.setItem('finanzas-al-korte.guia', JSON.stringify(b)); } catch { /* sin almacenamiento */ }
+    };
+    const antes = leerBorrador();
+    form.elements.efectivo.value = antes.efectivo || '';
+    form.elements.vende.checked = antes.vende !== false;
+    for (const [nombre, valor] of antes.bancos || []) poner(nombre, valor);
+    form.addEventListener('input', anotarBorrador);
+    form.addEventListener('change', anotarBorrador);
     // Tocar un logo pone su renglón; tocarlo otra vez lo quita.
     conectarBancos($('[data-logos]', form), buscar, {
       elegidos: () => filas().map((x) => x.dataset.puesto),
@@ -59,25 +85,34 @@ registrarPantalla('guia', {
         buscar.value = '';
         if (normalizarNombre(nombre) === 'efectivo') { form.elements.efectivo.focus(); return; } // ya tiene su campo
         const ya = filas().find((x) => normalizarNombre(x.dataset.puesto) === normalizarNombre(nombre));
-        if (ya) { ya.remove(); return; }
-        const caja = document.createElement('div');
-        caja.dataset.puesto = nombre;
-        montar(caja, campoDinero({ nombre: `banco${n++}`, etiqueta: `¿Cuánto hay en ${nombre}?` }));
-        puestos.append(caja);
+        if (ya) ya.remove(); else poner(nombre);
+        anotarBorrador();
       },
     });
-    // «Pegar mi lista» crea las cuentas desde la nota: aquí no se guarda ninguna, para no repetirlas.
+    $('[data-copia]', form).addEventListener('change', async (ev) => {
+      const [archivo] = ev.target.files;
+      ev.target.value = '';
+      try { if (archivo && await recuperar(archivo)) botarBorrador(); }
+      catch (e) { console.error('Recuperar:', e?.message); toast('No se pudo cargar la copia. Intenta de nuevo', { tipo: 'error' }); }
+    });
+    // «Pegar mi lista»: lo que ya escribió se guarda como cuentas antes de ir; lo que está en blanco, no.
     $('[data-nota]', form).addEventListener('click', async () => {
-      try { await guardar([], form.elements.vende.checked); ir('importar'); }
-      catch (e) { console.error('Primera vez:', e?.message); toast('No se pudo guardar. Intenta de nuevo', { tipo: 'error' }); }
+      const escritos = [['Efectivo', 'efectivo', form.elements.efectivo], ...filas().map((x) => [x.dataset.puesto, 'banco', $('input', x)])]
+        .filter(([, , campo]) => campo.value.trim());
+      const mal = escritos.find(([, , campo]) => leerPesos(campo.value) === null || Math.abs(leerPesos(campo.value)) > 1e12);
+      if (mal) { errorCampo(mal[2], revisarPesos(mal[2].value).aviso || 'Es demasiado grande: revisa los ceros'); mal[2].focus(); return; }
+      try {
+        await guardar(escritos.map(([nombre, tipo, campo]) => cuenta(nombre, tipo, leerPesos(campo.value))), form.elements.vende.checked);
+        if (escritos.length) botarBorrador();
+        ir('importar');
+      } catch (e) { console.error('Primera vez:', e?.message); toast('No se pudo guardar. Intenta de nuevo', { tipo: 'error' }); }
     });
     alEnviar(form, async (v) => {
       if (buscar.value.trim()) { errorCampo(buscar, 'Toca el banco para agregarlo, o borra lo que escribiste'); buscar.focus(); return; }
-      // En blanco no es $0: queda por poner.
-      const cuenta = (nombre, tipo, valor) => ({ nombre, tipo, saldoInicial: valor || 0, ...(valor === null ? { saldoPorPoner: true } : {}) });
       const cuentas = [cuenta('Efectivo', 'efectivo', v.efectivo), ...filas().map((x) => cuenta(x.dataset.puesto, 'banco', v[$('input', x).name]))];
       await guardar(cuentas, v.vende);
-      ir('pasos');
+      botarBorrador();
+      ir('pasos', {}, { reemplaza: true });
     });
   },
 });

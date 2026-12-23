@@ -1,14 +1,14 @@
 // Pantallas de préstamos: lista con filtros y detalle (cronograma, historial, acciones).
 import * as store from '../data/store.js';
-import { html, $, toast, confirmar, boton, cifra, etiqueta, fila, listaVacia } from '../ui/ui.js';
-import { registrarPantalla, ir } from '../ui/router.js';
+import { html, $, toast, confirmar, boton, cifra, etiqueta, fila } from '../ui/ui.js';
+import { registrarPantalla, salir, ir } from '../ui/router.js';
 import { formatoPesos } from '../core/dinero.js';
 import { formatoCorto, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
 import { estadoPrestamo, calcularPorcentaje, puedeMarcarNoPago, tituloCreditoTexto, lineaCuentaAbierta } from '../core/prestamos.js';
 import { tasaReal, tasaVisible } from '../core/tasa.js';
 import { palabrasCredito } from '../core/perfil.js';
 import { porDevolver } from '../core/inventario.js';
-import { pintar, pausa } from './cuentas.js';
+import { pintar } from './cuentas.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { abrirPagar, noPago, abrirDescuento, abrirPerdida, abrirPromesa } from './prestamo-acciones.js';
 import { promesaVigente, textoPromesa } from '../core/promesa.js';
@@ -51,7 +51,7 @@ const ESTADO_CUOTA = { pagada: ['Pagada', 'ok'], vencida: ['Atrasada', 'peligro'
 function renderDetalle(cont, { id } = {}) {
   const p = store.obtener('prestamos', id);
   if (!p) {
-    pintar(cont, listaVacia({ titulo: 'No encontramos este préstamo', accion: { texto: 'Ir a Mi negocio', ruta: 'inicio' } }));
+    salir();
     return;
   }
   const d = store.datos();
@@ -100,8 +100,8 @@ function renderDetalle(cont, { id } = {}) {
         </div>`}
         <div class="texto-2">
           ${esAbierta(p) ? lineaCuentaAbierta(p) : html`${NOMBRE_FRECUENCIA[p.frecuencia]} · ${est.cuotasPagadas} de ${est.cuotas.length} cuota${est.cuotas.length === 1 ? '' : 's'} pagada${est.cuotas.length === 1 ? '' : 's'}`}
-          ${moraPactada ? html` · Mora: ${moraPactada}` : ''}
-          ${est.moraCausada > 0 ? html` · Mora causada ${formatoPesos(est.moraCausada)}` : ''}
+          ${moraPactada ? html` · Recargo: ${moraPactada}` : ''}
+          ${est.moraCausada > 0 ? html` · Recargo a la fecha ${formatoPesos(est.moraCausada)}` : ''}
           ${est.descontado > 0 ? html` · Perdonado ${formatoPesos(est.descontado)}` : ''}
         </div>
       </div>
@@ -137,7 +137,7 @@ function renderDetalle(cont, { id } = {}) {
 
       <details class="detalles"><summary>Más opciones</summary><div class="detalles__cuerpo pila">
       <div class="hilera hilera--envolver">
-        ${!cerrado && puedeMarcarNoPago(p, hoyF) ? boton('No abonó', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'nopago' } }) : ''}
+        ${!cerrado && puedeMarcarNoPago(p, hoyF) && !pagos.some((x) => x.tipo === 'pago' && x.fecha === hoyF) ? boton('No abonó', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'nopago' } }) : ''}
         ${!cerrado && p.estado === 'activo' ? boton('Quedó de pagar', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'promesa' } }) : ''}
         ${boton('Editar', { variante: 'secundario', icono: 'editar', chico: true, attrs: { 'data-accion': 'editar' } })}
         ${!cerrado && !esVenta ? boton('Prestarle de nuevo', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'renovar' } }) : ''}
@@ -182,7 +182,10 @@ function renderDetalle(cont, { id } = {}) {
     nopago: () => noPago(id),
     promesa: () => abrirPromesa([id]),
     editar: () => (store.obtener('prestamos', id)?.estado === 'renovado' ? toast('Este préstamo ya se renovó: para cambiarlo, borra primero el préstamo nuevo.', { tipo: 'info', duracion: 5000 }) : abrirFormPrestamo({ id })),
-    renovar: () => abrirFormPrestamo({ renovarDe: id }),
+    renovar: async () => {
+      const nuevoId = await abrirFormPrestamo({ renovarDe: id });
+      if (nuevoId) ir('prestamo', { id: nuevoId }, { reemplaza: true });
+    },
     descuento: () => abrirDescuento(id),
     perdida: () => abrirPerdida(id),
     reactivar: async () => {
@@ -234,8 +237,6 @@ function renderDetalle(cont, { id } = {}) {
           toast('Listo, se deshizo', { tipo: 'ok' });
         } catch (e) { toast('No se pudo deshacer', { tipo: 'error' }); }
       } } });
-      await pausa();
-      ir('cliente', { id: p.clienteId });
     },
   });
 }

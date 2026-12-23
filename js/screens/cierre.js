@@ -2,8 +2,9 @@
 import * as store from '../data/store.js';
 import { html, montar, abrirHoja, boton, campoDinero, segmentado, leerFormulario, errorCampo, toast } from '../ui/ui.js';
 import { hoy } from '../core/fechas.js';
-import { formatoPesos as $p } from '../core/dinero.js';
+import { formatoPesos as $p, revisarPesos } from '../core/dinero.js';
 import { capitalTotal } from '../core/capital.js';
+import { saldoInicialPara } from '../core/anotar.js';
 import { cuentasDeCierre, movidoHoy, diaDeCuenta, planCierre, juntarCierre, cierreDe, anotadoAlCerrar, sinLoAnotado } from '../core/cierre.js';
 
 export async function abrirCierre() {
@@ -28,7 +29,7 @@ export async function abrirCierre() {
     const efectivo = c.tipo === 'efectivo';
     return html`<div class="ci-cuenta pila pila--chica" data-cuenta="${c.id}">
       <h3>${i === 0 ? (efectivo ? (unEfectivo ? 'Cuenta tu efectivo' : `Cuenta lo que hay en ${c.nombre}`) : `Revisa ${c.nombre}`) : c.nombre}</h3>
-      <p class="texto-2">Empezaste con ${$p(x.antes)} + entró ${$p(x.entro)} − salió ${$p(x.salio)} = <strong>debes tener ${$p(x.esperado)}</strong>${anotado.has(c.id) ? ` (sin los ${$p(anotado.get(c.id).mov.valor)} que anotaste al cuadrar)` : ''}</p>
+      ${c.saldoPorPoner ? html`<p class="texto-2">Se anota como lo que tienes hoy.</p>` : html`<p class="texto-2">Empezaste con ${$p(x.antes)} + entró ${$p(x.entro)} − salió ${$p(x.salio)} = <strong>debes tener ${$p(x.esperado)}</strong>${anotado.has(c.id) ? ` (sin los ${$p(anotado.get(c.id).mov.valor)} que anotaste al cuadrar)` : ''}</p>`}
       ${campoDinero({ nombre: `c_${c.id}`, etiqueta: i === 0 && efectivo && unEfectivo ? '¿Cuánto hay?' : `¿Cuánto hay en ${c.nombre}?` })}
       <p class="ci-estado" role="status" aria-live="polite"></p>
       <div class="ci-que" data-que></div>
@@ -48,6 +49,7 @@ export async function abrirCierre() {
       const form = hoja.querySelector('form');
       const signo = new Map(); // para no repintar las opciones mientras se sigue escribiendo
       const pintar = (c) => {
+        if (c.saldoPorPoner) return; // no hay con qué comparar
         const caja = form.querySelector(`[data-cuenta="${c.id}"]`);
         const contado = leerFormulario(form)[`c_${c.id}`];
         const est = caja.querySelector('.ci-estado'), que = caja.querySelector('[data-que]');
@@ -71,10 +73,18 @@ export async function abrirCierre() {
       form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         if (guardando) return;
+        // Plata mal escrita no se salta en silencio aunque otra cuenta sí esté bien.
+        const mal = cuentas.map((c) => form.elements.namedItem(`c_${c.id}`)).find((i) => revisarPesos(i.value).aviso);
+        if (mal) { if (mal.closest('details')) mal.closest('details').open = true; errorCampo(mal, revisarPesos(mal.value).aviso); mal.focus(); return; }
         const v = leerFormulario(form);
         const conteos = cuentas.filter((c) => Number.isInteger(v[`c_${c.id}`]) && v[`c_${c.id}`] >= 0)
           .map((c) => ({ cuentaId: c.id, contado: v[`c_${c.id}`], que: v[`q_${c.id}`] || 'dejar' }));
-        if (!conteos.some((x) => x.cuentaId === principal.id)) { errorCampo(form.elements.namedItem(`c_${principal.id}`), 'Escribe cuánto hay. Si no hay nada, pon 0'); return; }
+        if (!conteos.length) {
+          const campo = form.elements.namedItem(`c_${principal.id}`);
+          errorCampo(campo, 'Escribe cuánto hay. Si no hay nada, pon 0');
+          campo.focus();
+          return;
+        }
         guardando = true;
         const b = form.querySelector('[type="submit"]');
         b.disabled = true;
@@ -95,8 +105,15 @@ async function guardar(conteos) {
   const creados = [];
   const quitados = [];
   const nuevas = [];
+  const puestas = []; // cuentas que no tenían saldo puesto: lo contado es su saldo, sin anotar nada
   for (const { movimiento, ...linea } of planCierre(sinLoAnotado(d, anotado, conteos.map((c) => c.cuentaId)), h, conteos)) {
     const viejo = anotado.get(linea.cuentaId);
+    const cuenta = store.obtener('cuentas', linea.cuentaId);
+    if (cuenta?.saldoPorPoner) {
+      puestas.push({ id: cuenta.id, saldoInicial: cuenta.saldoInicial });
+      await store.actualizar('cuentas', cuenta.id, { saldoInicial: saldoInicialPara(linea.contado, linea.esperado, cuenta.saldoInicial), saldoPorPoner: false });
+      linea.esperado = linea.contado;
+    }
     if (viejo && movimiento && viejo.que === linea.que && viejo.mov.valor === movimiento.valor) { nuevas.push({ ...linea, movimientoId: viejo.mov.id }); continue; }
     const m = movimiento ? await store.crear('movimientos', movimiento) : null;
     if (m) creados.push(m.id);
@@ -106,10 +123,11 @@ async function guardar(conteos) {
   await store.fijar('cierres', h, { fecha: h, cuentas: juntarCierre(antes, nuevas) });
   await store.registrarActividad(h);
   const c = capitalTotal(store.datos(), h).cuentas.detalle.find((x) => x.id === conteos[0].cuentaId);
-  toast(c ? `Caja cuadrada: ${c.nombre} quedó en ${$p(c.saldo)}` : 'Caja cuadrada', { tipo: 'ok', accion: { texto: 'Deshacer', alTocar: async () => {
+  toast(conteos.length > 1 ? `Caja cuadrada: ${conteos.length} cuentas` : c ? `Caja cuadrada: ${c.nombre} quedó en ${$p(c.saldo)}` : 'Caja cuadrada', { tipo: 'ok', accion: { texto: 'Deshacer', alTocar: async () => {
     try {
       for (const id of creados) await store.borrar('movimientos', id);
       for (const id of quitados) await store.actualizar('movimientos', id, { deleted: false });
+      for (const { id, saldoInicial } of puestas) await store.actualizar('cuentas', id, { saldoInicial, saldoPorPoner: true });
       if (antes) await store.fijar('cierres', h, { fecha: h, cuentas: antes });
       else await store.borrar('cierres', h);
       if (!habiaActividad) await store.borrar('actividad', h);
