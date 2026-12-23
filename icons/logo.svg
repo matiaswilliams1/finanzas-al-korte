@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Finanzas al Korte">
+  <rect width="512" height="512" rx="112" fill="#0B6E4F"/>
+  <polygon points="140,120 218,120 218,218 298,120 392,120 281,254 392,392 298,392 218,294 218,392 140,392" fill="#FFFFFF"/>
+  <path d="M96 365L416 173" stroke="#0B6E4F" stroke-width="15"/>
+</svg>

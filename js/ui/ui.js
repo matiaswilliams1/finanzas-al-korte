@@ -1,0 +1,483 @@
+// Ayudantes de interfaz. Todo texto del usuario pasa por html`` (escapa).
+import { revisarPesos, formatoMiles, formatoPesos, formatearEnVivo } from '../core/dinero.js';
+
+// ---------- Seguridad ----------
+class HtmlSeguro {
+  constructor(s) { this.s = s; }
+  toString() { return this.s; }
+}
+
+export function esc(s) {
+  if (s === null || s === undefined) return '';
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function aTexto(v) {
+  if (v === null || v === undefined || v === false || v === true) return '';
+  if (v instanceof HtmlSeguro) return v.s;
+  if (Array.isArray(v)) return v.map(aTexto).join('');
+  return esc(String(v));
+}
+
+export function html(strings, ...valores) {
+  let out = strings[0];
+  for (let i = 0; i < valores.length; i++) out += aTexto(valores[i]) + strings[i + 1];
+  return new HtmlSeguro(out);
+}
+
+// SOLO para texto constante del programador.
+export function crudo(s) { return new HtmlSeguro(String(s)); }
+
+export function montar(el, contenido) {
+  el.innerHTML = contenido instanceof HtmlSeguro ? contenido.s : esc(contenido);
+  activarCamposDinero(el);
+}
+
+// Atributos extra: { 'data-accion': 'x', disabled: true }. Ignora nombres raros y onXxx.
+function atr(attrs) {
+  if (!attrs) return '';
+  let out = '';
+  for (const [k, v] of Object.entries(attrs)) {
+    if (!/^[a-zA-Z][\w:-]*$/.test(k) || /^on/i.test(k)) continue;
+    if (v === false || v === null || v === undefined) continue;
+    out += v === true ? ` ${k}` : ` ${k}="${esc(v)}"`;
+  }
+  return out;
+}
+const A = (attrs) => new HtmlSeguro(atr(attrs));
+
+// ---------- DOM ----------
+export const $ = (sel, raiz = document) => raiz.querySelector(sel);
+export const $$ = (sel, raiz = document) => Array.from(raiz.querySelectorAll(sel));
+
+export const recargar = () => location.reload();
+
+export function delegar(raiz, evento, selector, fn) {
+  const manejador = (ev) => {
+    const objetivo = ev.target instanceof Element ? ev.target.closest(selector) : null;
+    if (objetivo && raiz.contains(objetivo)) fn(ev, objetivo);
+  };
+  raiz.addEventListener(evento, manejador);
+  return () => raiz.removeEventListener(evento, manejador);
+}
+
+// ---------- Toast ----------
+function capaToasts() {
+  let c = document.getElementById('toasts');
+  if (!c) {
+    c = document.createElement('div');
+    c.id = 'toasts'; c.className = 'toasts';
+    c.setAttribute('aria-live', 'polite');
+    document.body.append(c);
+  }
+  return c;
+}
+
+let ultimoAviso = null;
+export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace, fijo = false } = {}) {
+  // Uno solo a la vez: el nuevo reemplaza al viejo, salvo que el viejo (recién salido) traiga «Deshacer» y el nuevo no traiga botón.
+  const u = ultimoAviso;
+  if (u && !accion && Date.now() - u.t < 1000 && u.nodo.isConnected !== false && (u.fijo || (u.deshacer && tipo !== 'error' && u.nodo.querySelector?.('.toast__accion') !== null))) return;
+  const t = document.createElement('div');
+  t.className = `toast toast--${tipo}`;
+  t.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
+  const txt = document.createElement('span');
+  txt.textContent = mensaje;
+  t.append(txt);
+  let cerrado = false;
+  const quitar = () => {
+    if (cerrado) return; cerrado = true;
+    if (ultimoAviso?.nodo === t) ultimoAviso = null; // ya tocado o vencido: no frena al siguiente
+    t.remove();
+  };
+  if (accion) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'toast__accion'; b.textContent = accion.texto;
+    b.addEventListener('click', () => { quitar(); accion.alTocar?.(); });
+    t.append(b);
+  }
+  if (enlace) { // va después de «Deshacer»: { texto, url }
+    const a = document.createElement('a');
+    a.className = 'toast__accion toast__enlace'; a.href = enlace.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = enlace.texto;
+    t.append(a);
+  }
+  const c = capaToasts();
+  while (c.children.length) c.firstChild.remove();
+  c.append(t);
+  ultimoAviso = { nodo: t, t: Date.now(), fijo, deshacer: accion?.texto === 'Deshacer' };
+  setTimeout(quitar, enlace ? Math.max(duracion, 12000) : accion ? Math.max(duracion, 8000) : duracion);
+}
+
+// ---------- Hojas ----------
+let hojasAbiertas = 0;
+let esperandoAtras = false;
+let contadorHoja = 0;
+const cierresPorHash = new Set();
+
+window.addEventListener('popstate', () => { esperandoAtras = false; });
+// Se recargó con una ventana abierta: se quitan sus pasos del historial para que «atrás» no quede muerto.
+if (globalThis.history?.state?.hoja) { esperandoAtras = true; history.go(-(history.state.nivel || 1)); }
+window.addEventListener('hashchange', () => { for (const f of [...cierresPorHash]) f(); });
+
+// Las filas que hacen de botón se abren también con Enter y Espacio.
+document.addEventListener('keydown', (ev) => {
+  if ((ev.key !== 'Enter' && ev.key !== ' ') || ev.defaultPrevented || ev.repeat || !ev.target?.matches?.('[role="button"][tabindex="0"]:not(button, a, input)')) return;
+  ev.preventDefault();
+  ev.target.click();
+});
+
+const FOCO = 'summary, a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } = {}) {
+  const idHoja = ++contadorHoja;
+  const previo = document.activeElement;
+  const fondo = document.createElement('div');
+  fondo.className = 'hoja__fondo';
+  const hoja = document.createElement('div');
+  hoja.className = 'hoja' + (ancho === 'ancho' ? ' hoja--ancho' : '');
+  hoja.setAttribute('role', 'dialog');
+  hoja.setAttribute('aria-modal', 'true');
+  hoja.setAttribute('aria-label', titulo || 'Ventana');
+  hoja.tabIndex = -1;
+  const cabeza = document.createElement('div');
+  cabeza.className = 'hoja__cabeza';
+  const h = document.createElement('h2');
+  h.textContent = titulo;
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'btn btn--texto btn--icono'; x.setAttribute('aria-label', 'Cerrar');
+  x.innerHTML = String(icono('cerrar'));
+  cabeza.append(h, x);
+  const cuerpo = document.createElement('div');
+  cuerpo.className = 'hoja__cuerpo';
+  hoja.append(cabeza, cuerpo);
+  fondo.append(hoja);
+  if (contenido !== undefined) montar(cuerpo, contenido);
+
+  let empujada = false;
+  const hashAlAbrir = globalThis.location?.hash;
+  if (!esperandoAtras) {
+    try { history.pushState({ hoja: idHoja, nivel: hojasAbiertas + 1 }, ''); empujada = true; } catch { /* sin historial: se cierra igual */ }
+  }
+  hojasAbiertas++;
+  document.body.classList.add('hoja-abierta');
+  document.body.append(fondo);
+
+  let resolver;
+  const cerrada = new Promise((r) => { resolver = r; });
+  let cerrando = false;
+
+  function limpiar() {
+    document.removeEventListener('keydown', teclas, true);
+    window.removeEventListener('popstate', alAtras);
+    cierresPorHash.delete(cerrarSinHistorial);
+    fondo.remove();
+    hojasAbiertas = Math.max(0, hojasAbiertas - 1);
+    if (!hojasAbiertas) document.body.classList.remove('hoja-abierta');
+    if (previo && previo.isConnected) { try { previo.focus({ preventScroll: true }); } catch { /* nada */ } }
+    resolver();
+  }
+  function cerrar() {
+    if (cerrando) return; cerrando = true;
+    limpiar();
+    if (empujada) { esperandoAtras = true; history.back(); }
+  }
+  function cerrarSinHistorial() { if (cerrando) return; cerrando = true; empujada = false; limpiar(); }
+  // Solo cuenta lo que la persona toca (isTrusted): los valores puestos por el código no.
+  let escrito = false, preguntando = false;
+  const alEscribir = (ev) => { if (ev.isTrusted && ev.target.type !== 'search') escrito = true; };
+  hoja.addEventListener('input', alEscribir);
+  hoja.addEventListener('change', alEscribir);
+  hoja.addEventListener('hoja:limpia', () => { escrito = false; }); // la lanza quien guarda y deja la hoja abierta
+  hoja.addEventListener('hoja:sucia', () => { escrito = true; }); // la lanza quien escoge algo con botones
+  async function preguntarCierre() {
+    if (preguntando) return; preguntando = true;
+    const si = await confirmar({ titulo: '¿Cerrar sin guardar?', aceptar: 'Cerrar sin guardar', cancelar: 'Seguir escribiendo', peligro: true });
+    preguntando = false;
+    if (!si) return;
+    // La pregunta aún está volviendo en el historial: se espera para no pisar los dos «atrás».
+    if (esperandoAtras) window.addEventListener('popstate', () => cerrar(), { once: true }); else cerrar();
+  }
+  function alAtras() {
+    if (cerrando || !empujada) return;
+    if (idHoja <= (history.state?.hoja ?? 0)) return;
+    // Si cambió la dirección no fue «atrás» sino un enlace: no se pregunta ni se vuelve a empujar el paso.
+    if (escrito && globalThis.location?.hash === hashAlAbrir) { history.pushState({ hoja: idHoja, nivel: hojasAbiertas }, ''); preguntarCierre(); return; }
+    cerrando = true; empujada = false; limpiar();
+  }
+  function teclas(ev) {
+    if (!fondo.isConnected) return;
+    // solo la hoja más alta reacciona
+    const todas = document.querySelectorAll('.hoja__fondo');
+    if (todas[todas.length - 1] !== fondo) return;
+    if (ev.key === 'Escape') { ev.stopPropagation(); if (escrito) preguntarCierre(); else cerrar(); return; }
+    if (ev.key === 'Tab') {
+      // Lo de un desplegable cerrado no cuenta: si no, el «último» nunca recibe el foco y el Tab se sale.
+      const f = $$(FOCO, hoja).filter((e) => e.offsetParent !== null && !e.closest('details:not([open]) > :not(summary)'));
+      if (!f.length) { ev.preventDefault(); return; }
+      const primero = f[0], ultimo = f[f.length - 1];
+      if (ev.shiftKey && (document.activeElement === primero || document.activeElement === hoja)) { ev.preventDefault(); ultimo.focus(); }
+      else if (!ev.shiftKey && document.activeElement === ultimo) { ev.preventDefault(); primero.focus(); }
+    }
+  }
+  document.addEventListener('keydown', teclas, true);
+  window.addEventListener('popstate', alAtras);
+  cierresPorHash.add(cerrarSinHistorial);
+  x.addEventListener('click', cerrar);
+  let pulsoEnFondo = false;
+  fondo.addEventListener('pointerdown', (e) => { pulsoEnFondo = e.target === fondo; });
+  fondo.addEventListener('click', (e) => {
+    if (e.target !== fondo || !pulsoEnFondo) return;
+    if (escrito) toast('Toca la X para cerrar sin guardar'); else cerrar();
+  });
+  hoja.addEventListener('click', (e) => { if (e.target instanceof Element && e.target.closest('[data-cerrar]')) cerrar(); });
+  // Un enlace dentro de la ventana ocupa el paso de la ventana en el historial: así «atrás» no queda muerto.
+  hoja.addEventListener('click', async (e) => {
+    const a = e.target instanceof Element ? e.target.closest('a[href^="#/"]') : null;
+    if (!a || a.target || e.defaultPrevented || !empujada || cerrando) return;
+    e.preventDefault();
+    const irA = () => location.replace(a.getAttribute('href'));
+    if (!escrito) { irA(); return; }
+    if (!await confirmar({ titulo: '¿Cerrar sin guardar?', aceptar: 'Cerrar sin guardar', cancelar: 'Seguir escribiendo', peligro: true })) return;
+    if (esperandoAtras) window.addEventListener('popstate', irA, { once: true }); else irA();
+  });
+
+  // T15: el primer campo de escribir queda listo en todos los anchos (en el celular abre el teclado).
+  const foco = $('[autofocus]', cuerpo) || $$('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]):not([type="date"]), textarea', cuerpo).find((e) => !e.disabled && e.offsetParent !== null);
+  if (foco) foco.focus({ preventScroll: true }); else hoja.focus({ preventScroll: true });
+  try { alAbrir?.(hoja, cerrar); } catch (e) { console.error('Error al abrir la hoja:', e?.message); toast('Este formulario no abrió bien. Ciérralo e intenta de nuevo', { tipo: 'error' }); }
+  return { el: hoja, cerrar, cerrada };
+}
+
+export async function confirmar({ titulo = '¿Seguro?', mensaje = '', aceptar = 'Sí', cancelar = 'Cancelar', peligro = false } = {}) {
+  let resultado = false;
+  const { cerrada } = abrirHoja({
+    titulo,
+    contenido: html`
+      ${mensaje ? html`<p class="texto-2">${mensaje}</p>` : ''}
+      <div class="hoja__pie">
+        ${boton(cancelar, { variante: 'secundario', attrs: { 'data-cerrar': true } })}
+        ${boton(aceptar, { variante: peligro ? 'peligro' : 'primario', attrs: { 'data-ok': true } })}
+      </div>`,
+    alAbrir: (el, cerrar) => {
+      $('[data-ok]', el).addEventListener('click', () => { resultado = true; cerrar(); });
+    },
+  });
+  await cerrada;
+  return resultado;
+}
+
+// ---------- Formularios ----------
+export function leerFormulario(form) {
+  const out = {};
+  for (const el of Array.from(form.elements)) {
+    const n = el.name;
+    if (!n || el.disabled || el.type === 'file' || el.type === 'button' || el.type === 'submit') continue;
+    if (el.type === 'radio') { if (el.checked) out[n] = el.value; else if (!(n in out)) out[n] = undefined; continue; }
+    if (el.type === 'checkbox') { out[n] = el.checked; continue; }
+    if (el.hasAttribute('data-dinero')) { out[n] = el.value.trim() === '' ? null : (revisarPesos(el.value).valor ?? NaN); continue; }
+    if (el.type === 'number') { out[n] = el.value === '' ? null : Number(el.value); continue; }
+    out[n] = String(el.value).trim();
+  }
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
+export function mostrarErrores(form, errores = {}) {
+  $$('.campo--error', form).forEach((c) => c.classList.remove('campo--error'));
+  $$('.campo__error', form).forEach((e) => e.remove());
+  let primero = null;
+  let arriba = null; // X39: si ningún campo a la vista tiene el error, se muestra arriba
+  const oculto = [];
+  for (const [campo, mensaje] of Object.entries(errores)) {
+    const el = form.elements[campo];
+    const nodo = el instanceof RadioNodeList ? el[0] : el;
+    const caja = nodo?.closest?.('.campo') || null;
+    const msg = document.createElement('div');
+    msg.className = 'campo__error'; msg.setAttribute('role', 'alert'); msg.textContent = mensaje;
+    if (caja?.closest('[hidden]')) oculto.push(msg);
+    else if (caja) { for (let x = caja.closest('details'); x; x = x.parentElement.closest('details')) x.open = true; caja.classList.add('campo--error'); caja.append(msg); primero = primero || nodo; }
+    else { form.prepend(msg); arriba = msg; }
+  }
+  if (!primero && !arriba && oculto.length) { form.prepend(oculto[0]); arriba = oculto[0]; }
+  if (primero) { primero.scrollIntoView?.({ block: 'center' }); primero.focus?.({ preventScroll: true }); }
+  else arriba?.scrollIntoView?.({ block: 'center' });
+}
+
+function quitarError(el) {
+  const caja = el.closest?.('.campo--error');
+  if (!caja) return;
+  caja.classList.remove('campo--error');
+  $$('.campo__error', caja).forEach((e) => e.remove());
+}
+
+function ponerError(el, mensaje) {
+  quitarError(el);
+  const caja = el.closest('.campo');
+  if (!caja) return;
+  const msg = document.createElement('div');
+  msg.className = 'campo__error'; msg.setAttribute('role', 'alert'); msg.textContent = mensaje;
+  caja.classList.add('campo--error'); caja.append(msg);
+}
+
+// E18: el rojo se quita apenas la persona vuelve a escribir. E37: la rueda no cambia números.
+// Ningún formulario se envía al navegador: aunque falle el código de una hoja, los datos nunca van a la dirección.
+document.addEventListener('submit', (ev) => ev.preventDefault(), true);
+function quitarErroresDe(form) {
+  form.querySelectorAll('.campo--error').forEach((c) => c.classList.remove('campo--error'));
+  form.querySelectorAll('.campo__error').forEach((e) => e.remove());
+}
+// Corre en captura, antes que los del form: un formulario puede volver a poner su error en vivo.
+const alCambiarCampo = (ev) => {
+  if (!(ev.target instanceof Element)) return;
+  const form = ev.target.closest('form');
+  if (form) quitarErroresDe(form); else quitarError(ev.target);
+  // T26: al ser por formulario, corregir el valor ya limpia también el aviso «Elige otra cuenta».
+};
+document.addEventListener('input', alCambiarCampo, true);
+document.addEventListener('change', alCambiarCampo, true);
+// Pone (mensaje) o quita (null/'') el error de UN campo. Acepta Element, RadioNodeList o null.
+export function errorCampo(el, mensaje) {
+  const nodo = el instanceof RadioNodeList ? el[0] : el;
+  if (!nodo) return;
+  if (mensaje) ponerError(nodo, mensaje); else quitarError(nodo);
+}
+// Un número que ya viene puesto queda seleccionado: al escribir 3 sobre un 1 queda 3, no 13.
+document.addEventListener('focusin', (ev) => {
+  const t = ev.target;
+  if (t instanceof HTMLInputElement && t.type === 'number' && t.value !== '') setTimeout(() => { if (document.activeElement === t) t.select(); }, 0);
+});
+document.addEventListener('wheel', (ev) => {
+  const t = ev.target;
+  if (t instanceof HTMLInputElement && t.type === 'number' && t === document.activeElement) t.blur();
+}, { passive: true });
+
+export function activarCamposDinero(raiz) {
+  $$('input[data-dinero]', raiz).forEach((inp) => {
+    inp.setAttribute('inputmode', 'numeric');
+    inp.setAttribute('autocomplete', 'off');
+    // Lo que no se entiende NO se borra: se avisa. Al escribir se ponen los puntos si el texto son puros dígitos (formatearEnVivo); lo demás («50k») se lee al salir del campo.
+    const formatear = (final) => {
+      const { valor, aviso } = revisarPesos(inp.value);
+      if (valor !== null) {
+        quitarError(inp);
+        const nuevo = formatoMiles(valor);
+        if (nuevo !== inp.value) inp.value = nuevo;
+      } else if (final && aviso) {
+        ponerError(inp, aviso);
+      }
+    };
+    if (!inp.dataset.dineroActivo) {
+      inp.dataset.dineroActivo = '1';
+      inp.addEventListener('input', () => {
+        const r = formatearEnVivo(inp.value, inp.selectionStart ?? inp.value.length);
+        if (!r || r.texto === inp.value) return;
+        inp.value = r.texto;
+        try { inp.setSelectionRange(r.cursor, r.cursor); } catch { /* tipo sin selección */ }
+      });
+      inp.addEventListener('change', () => formatear(true));
+      inp.addEventListener('focus', () => { if (inp.value !== '') setTimeout(() => { if (document.activeElement === inp) inp.select(); }, 0); });
+    }
+    formatear(true);
+  });
+}
+
+// Marca visual de los chips tipo radio (sin depender de :has).
+function marcarChips(radio) {
+  const chips = radio.closest('.chips');
+  if (!chips) return;
+  $$('input[type="radio"]', chips).forEach((o) => o.closest('.chip')?.classList.toggle('chip--activo', o.checked));
+}
+document.addEventListener('change', (ev) => {
+  const r = ev.target;
+  if (r instanceof HTMLInputElement && r.type === 'radio') marcarChips(r);
+});
+
+// ---------- Íconos ----------
+const ICONOS = {
+  inicio: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
+  mas: '<path d="M12 5v14M5 12h14"/>',
+  atras: '<path d="M15 5l-7 7 7 7"/>',
+  cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  editar: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  borrar: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  whatsapp: '<path d="M3 21l1.6-4.8A8.5 8.5 0 1 1 8 19.6L3 21z"/><path d="M9 9.5c.5 2.5 2.5 4.5 5 5l1.5-1.5-2-1-1 .8c-1-.5-1.8-1.3-2.3-2.3l.8-1-1-2L9 9.5z"/>',
+  flecha: '<path d="M9 5l7 7-7 7"/>',
+  inventario: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',
+  engranaje: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="7"/>',
+};
+
+export function icono(nombre, { tam = 24 } = {}) {
+  const p = ICONOS[nombre] || '';
+  return new HtmlSeguro(`<svg xmlns="http://www.w3.org/2000/svg" width="${Number(tam) || 24}" height="${Number(tam) || 24}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${p}</svg>`);
+}
+
+// ---------- Componentes ----------
+export function boton(texto, { variante = 'primario', tipo = 'button', bloque = false, chico = false, icono: ic, attrs } = {}) {
+  const tipoSeguro = ['button', 'submit', 'reset'].includes(tipo) ? tipo : 'button';
+  const clases = `btn btn--${esc(variante)}${bloque ? ' btn--bloque' : ''}${chico ? ' btn--chico' : ''}`;
+  return html`<button type="${tipoSeguro}" class="${clases}"${A(attrs)}>${ic ? icono(ic, { tam: 20 }) : ''}${texto}</button>`;
+}
+
+export function cifra(pesos, { tam = 'm', signo = false } = {}) {
+  const n = Math.round(Number(pesos) || 0);
+  const tono = signo ? (n < 0 ? ' negativo' : n > 0 ? ' positivo' : '') : '';
+  const texto = signo && n > 0 ? `+${formatoPesos(n)}` : formatoPesos(n);
+  return html`<span class="cifra cifra--${esc(tam)}${tono}">${texto}</span>`;
+}
+
+export function etiqueta(texto, tono = 'neutro') {
+  return html`<span class="etiqueta etiqueta--${esc(tono)}">${texto}</span>`;
+}
+
+export function fila({ titulo, subtitulo, derecha, ruta, attrs } = {}) {
+  const cuerpo = html`
+    <div class="fila__cuerpo"><div class="fila__titulo">${titulo}</div>${subtitulo ? html`<div class="fila__sub">${subtitulo}</div>` : ''}</div>
+    ${derecha !== undefined && derecha !== null && derecha !== '' ? html`<span class="fila__der">${derecha}</span>` : ''}`;
+  if (ruta) return html`<a class="fila" href="#/${ruta}"${A(attrs)}>${cuerpo}</a>`;
+  if (attrs && Object.keys(attrs).some((k) => k.startsWith('data-'))) {
+    return html`<div class="fila" role="button" tabindex="0"${A(attrs)}>${cuerpo}</div>`;
+  }
+  return html`<div class="fila"${A(attrs)}>${cuerpo}</div>`;
+}
+
+export function listaVacia({ titulo = '', texto = '', accion } = {}) {
+  let a = '';
+  if (accion?.ruta) a = html`<a class="btn btn--primario" href="#/${accion.ruta}">${accion.texto}</a>`;
+  else if (accion) a = boton(accion.texto, { attrs: accion.attrs });
+  return html`<div class="vacia"><div class="vacia__sello" aria-hidden="true">$</div><div class="vacia__titulo">${titulo}</div>${texto ? html`<p class="vacia__texto">${texto}</p>` : ''}${a}</div>`;
+}
+
+let contadorCampo = 0;
+function campoBase({ nombre, etiqueta: et, requerido, ayuda, control }) {
+  const id = `c-${String(nombre).replace(/\W/g, '')}-${++contadorCampo}`;
+  return html`<div class="campo"><label class="campo__etiqueta" for="${id}">${et}${requerido ? '\u00a0*' : ''}</label>${control(id)}${ayuda ? html`<div class="campo__ayuda">${ayuda}</div>` : ''}</div>`;
+}
+
+export function campoTexto({ nombre, etiqueta: et, valor = '', requerido = false, tipo = 'text', placeholder = '', ayuda = '', attrs } = {}) {
+  const t = ['text', 'tel', 'email', 'number', 'time', 'search', 'url'].includes(tipo) ? tipo : 'text';
+  return campoBase({ nombre, etiqueta: et, requerido, ayuda, control: (id) =>
+    html`<input class="campo__control" id="${id}" name="${nombre}" type="${t}" value="${valor ?? ''}" placeholder="${placeholder}"${requerido ? A({ required: true, 'aria-required': 'true' }) : ''}${A(attrs)}>` });
+}
+
+export function campoDinero({ nombre, etiqueta: et, valor, requerido = false, ayuda = '', attrs } = {}) {
+  const v = valor === null || valor === undefined || valor === '' ? '' : formatoMiles(valor);
+  return campoBase({ nombre, etiqueta: et, requerido, ayuda, control: (id) =>
+    html`<div class="campo--dinero"><span class="campo__prefijo" aria-hidden="true">$</span><input class="campo__control" id="${id}" name="${nombre}" type="text" inputmode="numeric" autocomplete="off" data-dinero value="${v}" placeholder="0"${requerido ? A({ required: true, 'aria-required': 'true' }) : ''}${A(attrs)}></div>` });
+}
+
+export function campoFecha({ nombre, etiqueta: et, valor, requerido = false, min, max } = {}) {
+  return campoBase({ nombre, etiqueta: et, requerido, control: (id) =>
+    html`<input class="campo__control" id="${id}" name="${nombre}" type="date" value="${valor ?? ''}"${A({ min, max, required: requerido || null })}>` });
+}
+
+export function selector({ nombre, etiqueta: et, opciones = [], valor, requerido = false, attrs } = {}) {
+  return campoBase({ nombre, etiqueta: et, requerido, control: (id) =>
+    html`<select class="campo__control" id="${id}" name="${nombre}"${requerido ? A({ required: true }) : ''}${A(attrs)}>${opciones.map((o) => html`<option value="${o.valor}"${String(o.valor) === String(valor) ? A({ selected: true }) : ''}>${o.texto}</option>`)}</select>` });
+}
+
+export function segmentado({ nombre, etiqueta: et, opciones = [], valor } = {}) {
+  return html`<div class="campo" role="radiogroup"${A({ 'aria-label': et })}>${et ? html`<span class="campo__etiqueta">${et}</span>` : ''}<div class="chips">${opciones.map((o) => {
+    const act = String(o.valor) === String(valor);
+    return html`<label class="chip${act ? ' chip--activo' : ''}"><input class="solo-lector" type="radio" name="${nombre}" value="${o.valor}"${act ? A({ checked: true }) : ''}><span>${o.texto}</span></label>`;
+  })}</div></div>`;
+}
