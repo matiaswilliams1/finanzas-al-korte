@@ -127,6 +127,7 @@ async function cargarTodo() {
   res.forEach((r, i) => { if (r.status === 'rejected') console.error('No se pudo cargar', pedidos[i][0], r.reason?.message); });
   const ayuda = res[res.length - 1];
   if (ayuda.status === 'fulfilled') { try { ayuda.value.instalarAyuda(); } catch (e) { console.error('Ayuda:', e?.message); } }
+  if (res[0].status === 'rejected' || res[1].status === 'rejected') throw new Error('no cargó la pantalla principal'); // sin «entrada» o «inicio» se vería vacía
 }
 
 async function arrancar() {
@@ -185,5 +186,5 @@ async function arrancar() {
 arrancar().catch((e) => {
   console.error('Error de arranque:', e?.message);
   document.body.classList.add('sin-shell');
-  mostrarFallo('Ocurrió un error al arrancar. Tus datos no se tocaron.');
+  mostrarFallo(['No terminó de cargar. Espera un minuto y vuelve a intentar.', 'Tus datos no se tocaron.']);
 });

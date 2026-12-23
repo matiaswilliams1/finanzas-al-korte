@@ -10,7 +10,7 @@ import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { guardarCopia } from './copia.js';
 
-const VERSION_APP = '3'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '3.1'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
