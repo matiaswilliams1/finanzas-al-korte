@@ -1,6 +1,6 @@
 // Sincronización con Drive. Los datos viven primero en el aparato; aquí solo se unen y se suben.
 import { migrar } from './esquema.js';
-import { unirDocumentos } from './union.js';
+import { unirDocumentos, sinCuentasRepetidas } from './union.js';
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as drive from './drive.js';
@@ -45,7 +45,7 @@ const esLocal = () => localStorage.getItem('finanzas-al-korte.modo') !== 'google
 export const yaBusco = () => esLocal() || ['sincronizado', 'pendiente'].includes(est.tipo);
 
 async function flujo(token) {
-  const carpetaId = await drive.asegurarCarpeta(token);
+  const { carpetaId, fotosId } = await drive.asegurarCarpetas(token);
   let archivo = await drive.buscarArchivoDatos(token, carpetaId);
   let snap = store.instantaneaPendientes();
   if (!archivo) {
@@ -60,7 +60,9 @@ async function flujo(token) {
       let candidato;
       try {
         const remoto = migrar(await drive.descargarDatos(token, archivo.id));
-        candidato = unirDocumentos(store.documento(), remoto);
+        // Primera unión de este aparato con Drive: la «Efectivo» recién creada aquí no se suma a la que ya estaba.
+        const primera = !localStorage.getItem('finanzas-al-korte.ultimaSync');
+        candidato = unirDocumentos(primera ? sinCuentasRepetidas(store.documento(), remoto) : store.documento(), remoto);
       } catch (e) {
         if (!(e instanceof SyntaxError) && e.message !== 'Documento inválido') throw e;
         // El archivo de Drive está roto: se aparta (no se borra) y se crea uno nuevo con lo del celular o computador.
@@ -79,6 +81,17 @@ async function flujo(token) {
       await store.aplicarRemoto(unido);
       await store.limpiarPendientes(snap);
     }
+  }
+  for (const f of await store.fotosPorSubir()) {
+    const blob = await store.blobFoto(f.id);
+    if (!blob) continue;
+    const { id } = await drive.subirFoto(token, fotosId, f.id + '.jpg', blob);
+    await store.actualizar('fotos', f.id, { driveId: id });
+  }
+  // Fotos borradas: se quitan también de Drive y del celular o computador (son cédulas y pagarés de terceros).
+  for (const f of store.fotosPorQuitar()) {
+    if (f.driveId && !f.driveBorrado) await drive.borrarArchivo(token, f.driveId);
+    await store.quitarFoto(f.id);
   }
 }
 

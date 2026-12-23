@@ -1,4 +1,4 @@
-// IndexedDB: una base por perfil, con un solo almacén: kv (doc, pendientes).
+// IndexedDB: una base por perfil. Almacenes: kv (doc, pendientes) y fotos (Blob JPEG por id).
 export function nombreBase(perfil) {
   return perfil === 'local' ? 'finanzas-al-korte-local' : 'finanzas-al-korte-g-' + String(perfil).replace(/^g:/, '').toLowerCase();
 }
@@ -10,8 +10,10 @@ export function abrir(perfil) {
     let cerrado = false;
     const bloqueada = (m) => { if (cerrado) return; cerrado = true; clearTimeout(reloj); const e = new Error(m); e.name = 'BaseBloqueada'; mal(e); };
     const reloj = setTimeout(() => bloqueada('El almacenamiento no respondió: ¿está abierta en otra pestaña?'), ESPERA_MS);
-    const r = indexedDB.open(nombreBase(perfil), 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); };
+    const r = indexedDB.open(nombreBase(perfil), 2); // 2: la primera versión de la app no tenía «fotos»
+    r.onupgradeneeded = () => {
+      for (const a of ['kv', 'fotos']) if (!r.result.objectStoreNames.contains(a)) r.result.createObjectStore(a);
+    };
     r.onsuccess = () => {
       const db = r.result;
       if (cerrado) { db.close(); return; } // llegó tarde: ya avisamos
@@ -28,6 +30,22 @@ const pedir = (req) => new Promise((ok, mal) => { req.onsuccess = () => ok(req.r
 
 export function leer(db, almacen, clave) {
   return pedir(db.transaction(almacen, 'readonly').objectStore(almacen).get(clave));
+}
+
+export function claves(db, almacen) {
+  return pedir(db.transaction(almacen, 'readonly').objectStore(almacen).getAllKeys());
+}
+
+// pares: [[clave, valor], ...] en una sola transacción (todo o nada).
+export function escribir(db, almacen, pares) {
+  return new Promise((ok, mal) => {
+    const t = db.transaction(almacen, 'readwrite');
+    const s = t.objectStore(almacen);
+    for (const [k, v] of pares) s.put(v, k);
+    t.oncomplete = () => ok();
+    t.onerror = () => mal(t.error || new Error('No se pudo guardar en este celular o computador'));
+    t.onabort = () => mal(t.error || new Error('No se pudo guardar en este celular o computador (¿sin espacio?)'));
+  });
 }
 
 // Lee y escribe 'kv' en UNA transacción: fn(doc guardado, pendientes guardados) → [[clave, valor], ...] a escribir.
@@ -49,6 +67,10 @@ export function actualizarKv(db, fn) {
     t.onerror = () => mal(t.error || new Error('No se pudo guardar en este celular o computador'));
     t.onabort = () => mal(t.error || new Error('No se pudo guardar en este celular o computador (¿sin espacio?)'));
   });
+}
+
+export function quitar(db, almacen, clave) {
+  return pedir(db.transaction(almacen, 'readwrite').objectStore(almacen).delete(clave));
 }
 
 export function borrarBase(db, perfil) {

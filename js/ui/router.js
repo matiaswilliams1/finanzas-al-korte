@@ -12,7 +12,7 @@ export function registrarPantalla(nombre, def) {
   pantallas.set(nombre, { vivo: true, pestaña: null, atras: null, titulo: nombre, ...def });
 }
 
-// La barra superior y la navegación se enteran de cada cambio de ruta.
+// Extra de la pieza 4: la barra superior y la navegación se enteran de cada cambio de ruta.
 export function alCambiarRuta(fn) { oyentes.add(fn); return () => oyentes.delete(fn); }
 
 export function rutaActual() {

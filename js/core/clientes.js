@@ -354,7 +354,7 @@ export function historialCliente(datos, clienteId, { palabra = 'venta a crédito
     const venta = p.fiado || p.origen === 'venta';
     out.push({
       fecha: p.fechaInicio, tipo: venta ? 'venta' : 'prestamo', valor: venta ? p.totalDevolver : p.entregado ?? p.totalDevolver,
-      texto: p.fiado ? (p.nota ? `Fiado · ${p.nota}` : 'Fiado') : venta ? `Venta a crédito: ${textoVenta(p, movs, productos)}` : p.importado ? 'Préstamo pasado desde mi nota' : 'Préstamo entregado',
+      texto: p.fiado ? (p.nota ? `Fiado · ${p.nota}` : 'Fiado') : venta ? `Venta a crédito: ${textoVenta(p, movs, productos)}` : p.importado && p.importado !== true ? 'Préstamo pasado desde mi nota' : 'Préstamo entregado',
     });
   }
   for (const g of vivos(datos.pagos)) {

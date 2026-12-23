@@ -22,8 +22,8 @@ async function buscar(token, q, campos = 'id,version') {
   return (await r.json()).files || [];
 }
 
-async function crearCarpeta(token) {
-  const meta = { name: NOMBRE_CARPETA, mimeType: 'application/vnd.google-apps.folder' };
+async function crearCarpeta(token, nombre, padre) {
+  const meta = { name: nombre, mimeType: 'application/vnd.google-apps.folder', ...(padre ? { parents: [padre] } : {}) };
   const r = await pedir(token, `${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(meta) });
   return (await r.json()).id;
 }
@@ -45,14 +45,20 @@ function guardarCache(c) {
   localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ ...leerCache(), ...c }));
 }
 
-export async function asegurarCarpeta(token) {
+export async function asegurarCarpetas(token) {
   const c = leerCache();
-  const masAntigua = (await buscar(token, `name='${NOMBRE_CARPETA}' and mimeType='application/vnd.google-apps.folder' and trashed=false`))[0]?.id;
+  const F = "mimeType='application/vnd.google-apps.folder' and trashed=false";
+  const masAntigua = (await buscar(token, `name='${NOMBRE_CARPETA}' and ${F}`))[0]?.id;
   // Si otro celular o computador creó una carpeta antes, todos se pasan a la más antigua: la unión de datos no pierde nada.
-  if (c.carpetaId && (!masAntigua || masAntigua === c.carpetaId) && (await existe(token, c.carpetaId))) return c.carpetaId;
-  const carpetaId = masAntigua || (await crearCarpeta(token));
-  localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ carpetaId }));
-  return carpetaId;
+  if (c.carpetaId && c.fotosId && (!masAntigua || masAntigua === c.carpetaId) && (await existe(token, c.carpetaId)) && (await existe(token, c.fotosId))) {
+    return { carpetaId: c.carpetaId, fotosId: c.fotosId };
+  }
+  let carpetaId = masAntigua;
+  if (!carpetaId) carpetaId = await crearCarpeta(token, NOMBRE_CARPETA);
+  let fotosId = (await buscar(token, `name='fotos' and '${carpetaId}' in parents and ${F}`))[0]?.id;
+  if (!fotosId) fotosId = await crearCarpeta(token, 'fotos', carpetaId);
+  localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ carpetaId, fotosId }));
+  return { carpetaId, fotosId };
 }
 
 export async function buscarArchivoDatos(token, carpetaId) {
@@ -90,6 +96,20 @@ export async function subirDatos(token, archivoId, doc) {
   await pedir(token, `${SUBIDA}/${archivoId}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) });
 }
 
+export async function subirFoto(token, fotosId, nombre, blob) {
+  const m = multipart({ name: nombre, parents: [fotosId] }, blob, blob.type || 'image/jpeg');
+  const r = await pedir(token, `${SUBIDA}?uploadType=multipart&fields=id`, { method: 'POST', ...m });
+  return { id: (await r.json()).id };
+}
+
+export async function borrarArchivo(token, id) {
+  try { await pedir(token, `${API}/${id}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) throw e; }
+}
+
 export async function renombrarArchivo(token, id, nombre) {
   await pedir(token, `${API}/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nombre }) });
+}
+
+export async function descargarFoto(token, driveId) {
+  return (await pedir(token, `${API}/${driveId}?alt=media`)).blob();
 }

@@ -1,99 +1,213 @@
-// Inicio: cuánto tienes, quién te debe. También el buscador que usan las listas largas.
+// «Mi negocio»: el Capital General, cuenta por cuenta, y la cartera con todos los que deben.
+import { registrarPantalla, ir, repintar } from '../ui/router.js';
+import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
-import { registrarPantalla, ir, repintar } from '../ui/router.js';
-import { html, $, $$, boton, cifra, fila, campoTexto } from '../ui/ui.js';
-import { formatoPesos } from '../core/dinero.js';
-import { hoy, formatoFecha } from '../core/fechas.js';
-import { capitalTotal } from '../core/capital.js';
+import { estadoGuia } from '../data/esquema.js';
+import { hoy, formatoCorto } from '../core/fechas.js';
+import { formatoPesos as $p } from '../core/dinero.js';
+import { capitalTotal, saldosCuentas } from '../core/capital.js';
 import { quienMeDebe } from '../core/clientes.js';
-import { normalizarNombre } from '../core/nota.js';
-import { pintar, guardarCopia, diasSinGuardar } from './comun.js';
+import { estadoPrestamo, cuotasQueDebe } from '../core/prestamos.js';
+import { valorInventario } from '../core/inventario.js';
+import { abrirFormCuenta, iniciales, avatarCuenta } from './cuentas.js';
+import { abrirCierre } from './cierre.js';
+import { guardarCopia, diasSinGuardar } from './copia.js';
+import { abrirFormPrestamo } from './prestamo-form.js';
+import { abrirAbono, noPago } from './prestamo-acciones.js';
 
-// ---------- Buscador (aparece con más de 8; lo escrito se conserva al repintar) ----------
+const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let busqueda = '';
 
-const escrito = {};
-export const buscador = (clave, n) => (n > 8 ? campoTexto({ nombre: 'buscar', etiqueta: 'Buscar', tipo: 'search', valor: escrito[clave] || '', attrs: { 'data-buscar': clave, autocomplete: 'off' } }) : '');
-export const conNombre = (nombre, contenido) => html`<div data-nombre="${normalizarNombre(nombre)}">${contenido}</div>`;
-
-export function conectarBuscador(raiz, clave) {
-  const campo = $(`[data-buscar="${clave}"]`, raiz);
-  if (!campo) return;
-  const teniaFoco = document.activeElement?.dataset?.buscar === clave;
-  const filtrar = () => {
-    escrito[clave] = campo.value;
-    const q = normalizarNombre(campo.value);
-    for (const f of $$('[data-nombre]', raiz)) f.hidden = !f.dataset.nombre.includes(q);
+// Cada cuenta por aparte y la cartera: salen de las mismas cuentas que el total, así que siempre suman exacto.
+export function filasCapital(datos, hoyF) {
+  const cap = capitalTotal(datos, hoyF);
+  const orden = (c) => (c.tipo === 'efectivo' ? 0 : c.tipo === 'inversion' ? 2 : 1);
+  const cuentas = saldosCuentas(datos).filter((x) => !x.cuenta.archivada || x.saldo).sort((a, b) => orden(a.cuenta) - orden(b.cuenta));
+  return {
+    total: cap.total,
+    filas: [...cuentas.map(({ cuenta, saldo }) => ({ cuenta, nombre: cuenta.nombre, valor: saldo })), { nombre: 'Cartera general', valor: cap.cartera.total }],
   };
-  campo.addEventListener('input', filtrar);
-  filtrar();
-  // Al repintar, la pantalla nueva todavía está oculta: el foco se devuelve un instante después.
-  if (teniaFoco) setTimeout(() => { campo.focus(); campo.setSelectionRange(campo.value.length, campo.value.length); });
 }
 
-export const noEsta = (texto) => html`<div class="vacia"><div class="vacia__titulo">${texto}</div><a class="btn btn--primario" href="#/inicio">Volver al inicio</a></div>`;
+// Lo que entró hoy en abonos: de todos o de un solo cliente.
+export function abonosDeHoy(datos, hoyF, clienteId = null) {
+  const suyos = new Set(datos.prestamos.filter((p) => !p.deleted && (!clienteId || p.clienteId === clienteId)).map((p) => p.id));
+  return datos.pagos.filter((g) => !g.deleted && g.tipo === 'pago' && g.fecha === hoyF && suyos.has(g.prestamoId)).reduce((s, g) => s + g.valor, 0);
+}
 
-// ---------- Pantalla ----------
+// Lo que se le puede cobrar hoy: lo vencido más la cuota de hoy, sin contar a quien ya dijo que no.
+export function cobroDeHoy(datos, persona, hoyF) {
+  const r = { ids: [], valor: 0, cuotas: 0 };
+  let sinCuotas = false;
+  for (const i of persona.items) {
+    const p = datos.prestamos.find((x) => x.id === i.id);
+    if (!p) continue;
+    const est = estadoPrestamo(p, datos.pagos, hoyF);
+    const abierto = p.abierto || p.fiado;
+    const toca = abierto ? !!p.fechaCobro && p.fechaCobro <= hoyF : est.aCobrarHoy > 0;
+    if (!toca || est.marcaHoy?.tipo === 'nopago') continue;
+    r.ids.push(p.id);
+    r.valor += abierto ? est.saldo : est.aCobrarHoy;
+    if (abierto) sinCuotas = true; else r.cuotas += cuotasQueDebe(est);
+  }
+  if (sinCuotas) r.cuotas = 0; // mezclado con un fiado, «debe N cuotas» no explicaría el valor
+  return r;
+}
 
+// La línea corta de cada deudor: [lo que abonó hoy, lo que sigue].
+export function lineaCliente(datos, persona, hoyF, cobro = cobroDeHoy(datos, persona, hoyF)) {
+  if (persona.items.some((i) => i.noPagoHoy)) return ['', 'No abonó hoy'];
+  const abono = abonosDeHoy(datos, hoyF, persona.clienteId);
+  const antes = abono > 0 ? `✓ Abonó hoy ${$p(abono)}` : '';
+  if (persona.diasAtraso > 0) {
+    const n = cobro.cuotas, dias = persona.diasAtraso;
+    const debe = n > 0 ? `Debe ${n} cuota${n === 1 ? '' : 's'}` : `Atrasado ${dias} día${dias === 1 ? '' : 's'}`;
+    return [antes, `${debe}${cobro.valor > 0 ? ` · ${$p(cobro.valor)}` : ''}`];
+  }
+  if (cobro.valor > 0) return [antes, antes ? `faltan ${$p(cobro.valor)}` : `Le toca hoy · ${$p(cobro.valor)}`];
+  const prox = persona.items.map((i) => i.fecha).filter((f) => f && f >= hoyF).sort()[0];
+  if (!prox) return [antes, antes ? '' : 'Al día'];
+  return [antes, `${antes ? '' : 'Al día · '}paga el ${formatoCorto(prox)}`];
+}
+
+// Cómo va el día, en una frase. `cobros`: lo que falta cobrarle hoy a cada persona.
+export function fraseDelDia(datos, cobros, hoyF) {
+  const faltan = cobros.filter((c) => c.valor > 0);
+  const valor = faltan.reduce((s, c) => s + c.valor, 0);
+  const entro = abonosDeHoy(datos, hoyF);
+  const a = `${$p(valor)} a ${faltan.length} ${faltan.length === 1 ? 'persona' : 'personas'}`;
+  if (faltan.length) return entro > 0 ? `Hoy recogiste ${$p(entro)}. Te falta cobrar ${a}` : `Hoy te toca cobrar ${a}`;
+  return entro > 0 ? `¡Listo lo de hoy! Recogiste ${$p(entro)}` : 'Hoy no te queda nadie por cobrar';
+}
+
+function tarjetaCapital(d, h) {
+  const { total, filas } = filasCapital(d, h);
+  const fila = ({ cuenta, nombre, valor }) => {
+    const falta = cuenta?.saldoPorPoner && valor <= 0;
+    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono('clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
+    return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<div class="capital__fila">${dentro}</div>`;
+  };
+  return html`<section class="capital" aria-label="Capital General">
+    <p class="capital__rotulo">Capital General</p>
+    <div class="capital__caja"><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p></div>
+    <div class="capital__filas">${filas.map(fila)}</div>
+    ${d.productos.length ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}
+    ${filas.length > 1 ? boton('Cuadrar caja', { bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
+  </section>`;
+}
+
+// Cuenta de Google en un aparato nuevo: primero se mira qué hay guardado, para no preguntar lo que ya se sabe.
 function esperarGoogle(cont) {
-  if (sync.yaBusco()) { ir('guia'); return undefined; }
   const { tipo, mensaje } = sync.estado();
   const fallo = ['sin-conexion', 'reconectar', 'otra-cuenta', 'error', 'actualizar-app'].includes(tipo);
-  pintar(cont, html`<div class="vacia">
+  montar(cont, html`<div class="vacia">
     <div class="vacia__titulo">${fallo ? mensaje || 'No se pudo entrar a tu Google' : 'Buscando lo que tienes guardado en Google…'}</div>
-    ${fallo ? boton('Intentar de nuevo', { attrs: { 'data-accion': 'reintentar' } }) : ''}
-  </div>`, { reintentar: () => sync.sincronizar({ interactivo: true }) });
+    ${fallo ? boton('Intentar de nuevo', { attrs: { 'data-reintentar': true } }) : ''}
+  </div>`);
+  cont.querySelector('[data-reintentar]')?.addEventListener('click', () => sync.sincronizar({ interactivo: true }));
   return sync.suscribir((est) => { if (est.tipo !== tipo) repintar(); });
 }
 
-function aviso() {
+function avisoCopia() {
   const n = diasSinGuardar();
   if (n < 7) return '';
   const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
-  return html`<div class="banner banner--alerta"><div class="pila pila--chica">
+  return html`<div class="banner banner--alerta pila pila--chica">
     <span>${google ? `Llevas ${n} días sin guardar en Google.` : `Llevas ${n} días sin guardar una copia. Si se daña este aparato, se pierde todo.`}</span>
     ${boton(google ? 'Guardar en Google' : 'Guardar una copia', { variante: 'secundario', attrs: { 'data-accion': google ? 'google' : 'copia' } })}
-  </div></div>`;
+  </div>`;
 }
 
-function lineaPago(persona, h) {
-  const fechas = (l) => l.map((i) => i.fecha).filter(Boolean).sort();
-  const atrasadas = fechas(persona.items.filter((i) => i.diasAtraso > 0));
-  if (atrasadas.length) return html`<span class="atrasado">Debía pagar el ${formatoFecha(atrasadas[0], h)}</span>`;
-  const proxima = fechas(persona.items)[0];
-  return proxima ? `Quedó de pagar el ${formatoFecha(proxima, h)}` : '';
+function filaCliente(d, p, h, cobro) {
+  const hoyIds = cobro.ids;
+  const [abono, resto] = lineaCliente(d, p, h, cobro);
+  const rojo = p.diasAtraso > 0 || p.items.some((i) => i.noPagoHoy);
+  return html`<div class="bi-cliente${hoyIds.length ? ' bi-cliente--hoy' : ''}" data-nombre="${sinTildes(p.nombre)}">
+    <a class="bi-fila__cab" href="#/cliente?id=${encodeURIComponent(p.clienteId)}">
+      <span class="fila__avatar${rojo ? ' fila__avatar--rojo' : ''}" aria-hidden="true">${iniciales(p.nombre)}</span>
+      <span class="bi-fila__txt">
+        <span class="bi-fila__l1"><strong>${p.nombre}</strong>${cifra(p.total, { tam: 's' })}</span>
+        ${rojo ? html`${abono ? html`<span class="bi-abono">${abono}</span>` : ''}<span class="bi-atraso">${resto}</span>`
+    : html`<span class="texto-2">${abono ? html`<span class="bi-abono">${abono}</span>` : ''}${abono && resto ? ' · ' : ''}${resto}</span>`}
+      </span>
+    </a>
+    ${hoyIds.length ? html`<div class="bi-botones">
+      ${boton('Abonó', { attrs: { 'data-accion': 'abono', 'data-id': p.clienteId, 'aria-label': `${p.nombre} abonó` } })}
+      ${boton('No abonó', { variante: 'secundario', attrs: { 'data-accion': 'nopago', 'data-ids': hoyIds.join(' '), 'aria-label': `${p.nombre} no abonó` } })}
+    </div>` : ''}
+  </div>`;
 }
 
-function render(cont) {
-  const d = store.datos(), h = hoy();
-  if (!d.cuentas.length) return esperarGoogle(cont);
-  const t = capitalTotal(d, h);
-  const ROTULOS = { 'cta-efectivo': 'En efectivo', 'cta-banco': 'En el banco' };
-  const filas = [...t.cuentas.detalle.map((c) => [ROTULOS[c.id] || c.nombre, c.saldo]), ['Te deben', t.cartera.total]];
-  const { personas } = quienMeDebe(d, h);
-  const conDeuda = new Set(personas.map((p) => p.clienteId));
-  const sinDeuda = d.clientes.filter((c) => !conDeuda.has(c.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  const total = personas.length + sinDeuda.length;
-  pintar(cont, html`<div class="pila">
-    ${aviso()}
-    <section class="total">
-      <p class="total__rotulo">Tienes en total</p>
-      <p class="total__valor">${formatoPesos(t.total)}</p>
-      <dl class="total__filas">${filas.map(([r, v]) => html`<div><dt>${r}</dt><dd>${formatoPesos(v)}</dd></div>`)}</dl>
-    </section>
-    <h2 class="seccion-titulo">Quién te debe</h2>
-    ${buscador('clientes', total)}
-    ${total ? html`<div class="lista">
-      ${personas.map((p) => conNombre(p.nombre, fila({ titulo: p.nombre, subtitulo: lineaPago(p, h), derecha: cifra(p.total, { tam: 's' }), ruta: `cliente?id=${encodeURIComponent(p.clienteId)}` })))}
-      ${sinDeuda.map((c) => conNombre(c.nombre, fila({ titulo: c.nombre, derecha: html`<span class="texto-3">No debe</span>`, ruta: `cliente?id=${encodeURIComponent(c.id)}` })))}
-    </div>` : html`<p class="texto-2 centro">Toca «+ Anotar» para anotar lo primero que prestes o vendas.</p>`}
-    <a class="btn btn--texto btn--bloque" href="#/anotado">Ver todo lo anotado</a>
-  </div>`, {
-    copia: () => { guardarCopia(); repintar(); },
-    google: () => sync.sincronizar({ interactivo: true }),
-  });
-  conectarBuscador(cont, 'clientes');
-  return undefined;
-}
+registrarPantalla('inicio', {
+  titulo: 'Mi negocio',
+  pestaña: 'inicio',
+  vivo: true,
+  render(cont) {
+    const d = store.datos(), h = hoy();
+    const vacia = !d.cuentas.some((c) => !c.archivada) && !d.prestamos.length;
+    if (vacia && !sync.yaBusco()) return esperarGoogle(cont);
+    if (vacia) {
+      if (estadoGuia(store.ajustes(), d) === 'mostrar') { ir('guia'); return undefined; }
+      montar(cont, html`<div class="vacia">
+        <div class="vacia__titulo">Tu negocio, en una sola parte</div>
+        <p class="vacia__texto">Anota a quién le prestas y aquí ves tu capital y quién te debe.</p>
+        <div class="pila">
+          ${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}
+          ${boton('Agregar mis cuentas', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuenta' } })}
+          ${boton('Pegar mi lista', { variante: 'texto', bloque: true, attrs: { 'data-accion': 'importar' } })}
+        </div></div>`);
+    } else {
+      const q = quienMeDebe(d, h);
+      const n = q.personas.length;
+      // Primero quienes hay que cobrar hoy (o están atrasados); el resto conserva el orden de la cartera.
+      const filas = q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })).sort((a, b) => !!b.cobro.ids.length - !!a.cobro.ids.length);
+      const deben = new Set(q.personas.map((p) => p.clienteId));
+      const sinDeuda = d.clientes.filter((c) => !deben.has(c.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+      montar(cont, html`<div class="pila bi-inicio">
+        <div class="pila bi-lado">
+          ${avisoCopia()}
+          ${tarjetaCapital(d, h)}
+          ${n ? html`<p class="bi-frase">${fraseDelDia(d, filas.map((f) => f.cobro), h)}</p>` : ''}
+        </div>
+        <section class="pila pila--chica">
+          <h2 class="seccion-titulo">Cartera general${n ? ` · ${n} ${n === 1 ? 'cliente' : 'clientes'}` : ''}</h2>
+          ${n > 8 ? html`<input type="search" class="campo__control" data-buscar placeholder="Buscar cliente" aria-label="Buscar cliente" value="${busqueda}">` : ''}
+          ${n ? html`<div class="lista">${filas.map(({ p, cobro }) => filaCliente(d, p, h, cobro))}</div>`
+            : html`<p class="texto-2">${abonosDeHoy(d, h) > 0 ? `¡Listo lo de hoy! Recogiste ${$p(abonosDeHoy(d, h))}. Nadie te debe.` : 'Nadie te debe.'}</p>${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}`}
+          ${sinDeuda.length ? html`<details class="detalles bi-otras"><summary>Ver clientes que no deben (${sinDeuda.length})</summary>
+            <div class="lista">${sinDeuda.map((c) => fila({ titulo: c.nombre, ruta: `cliente?id=${c.id}` }))}</div></details>` : ''}
+        </section>
+      </div>`);
+    }
 
-registrarPantalla('inicio', { titulo: 'Inicio', pestaña: 'inicio', render });
+    const filtrar = () => {
+      const q = sinTildes(busqueda);
+      cont.querySelectorAll('[data-nombre]').forEach((f) => { f.hidden = !f.dataset.nombre.includes(q); });
+    };
+    const buscar = cont.querySelector('[data-buscar]');
+    if (!buscar) busqueda = '';
+    filtrar();
+    const alBuscar = (ev) => { if (ev.target.matches('[data-buscar]')) { busqueda = ev.target.value; filtrar(); } };
+    cont.addEventListener('input', alBuscar);
+
+    const quitarClics = delegar(cont, 'click', '[data-accion]', async (ev, el) => {
+      const a = el.dataset.accion;
+      try {
+        if (a === 'prestamo') await abrirFormPrestamo();
+        else if (a === 'cuenta') await abrirFormCuenta();
+        else if (a === 'importar') ir('importar');
+        else if (a === 'cuadrar') await abrirCierre();
+        else if (a === 'copia') { guardarCopia(); repintar(); }
+        else if (a === 'google') await sync.sincronizar({ interactivo: true });
+        else if (a === 'abono') await abrirAbono(el.dataset.id, { soloHoy: true });
+        else if (a === 'nopago') {
+          if (el.disabled || toqueRepetido(ev)) return;
+          el.disabled = true; // evita doble toque mientras se guarda
+          try { for (const id of el.dataset.ids.split(' ')) await noPago(id); } finally { el.disabled = false; }
+        }
+      } catch (e) { console.error('Mi negocio:', e?.message); toast('No se pudo guardar. Intenta de nuevo', { tipo: 'error' }); }
+    });
+    return () => { quitarClics(); cont.removeEventListener('input', alBuscar); };
+  },
+});

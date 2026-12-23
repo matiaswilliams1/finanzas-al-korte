@@ -73,6 +73,17 @@ function capaToasts() {
   return c;
 }
 
+// Al marcar algo, la lista puede subir y un segundo toque en el mismo sitio caería sobre otra persona: ese toque no cuenta.
+let ultimoToque = null;
+export function toqueRepetido(ev, ahora = Date.now()) {
+  if (!ev?.detail) return false; // teclado o lector de pantalla: no hay sitio
+  const y = window.scrollY, u = ultimoToque;
+  const rep = !!u && ahora - u.t < 2500 && Math.abs(y - u.y) < 20 && Math.hypot(ev.clientX - u.cx, ev.clientY - u.cy) < 48;
+  ultimoToque = rep ? null : { t: ahora, y, cx: ev.clientX, cy: ev.clientY };
+  if (rep) toast('Acabas de tocar aquí. Si es otro cobro o pago, toca otra vez', { duracion: 4000 });
+  return rep;
+}
+
 let ultimoAviso = null;
 export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace, fijo = false } = {}) {
   // Uno solo a la vez: el nuevo reemplaza al viejo, salvo que el viejo (recién salido) traiga «Deshacer» y el nuevo no traiga botón.
@@ -266,6 +277,12 @@ export async function confirmar({ titulo = '¿Seguro?', mensaje = '', aceptar = 
   return resultado;
 }
 
+// ---------- Celebración ----------
+export function celebrar(mensaje = '¡Registrado!', opciones = {}) {
+  toast(mensaje, { tipo: 'ok', ...opciones });
+  try { navigator.vibrate?.(15); } catch { /* sin vibración */ }
+}
+
 // ---------- Formularios ----------
 export function leerFormulario(form) {
   const out = {};
@@ -381,8 +398,8 @@ export function activarCamposDinero(raiz) {
   });
 }
 
-// Marca visual de los chips tipo radio (sin depender de :has).
-function marcarChips(radio) {
+// Marca visual de los chips tipo radio (sin depender de :has). Quien marque un radio por código, la llama.
+export function marcarChips(radio) {
   const chips = radio.closest('.chips');
   if (!chips) return;
   $$('input[type="radio"]', chips).forEach((o) => o.closest('.chip')?.classList.toggle('chip--activo', o.checked));
@@ -395,15 +412,32 @@ document.addEventListener('change', (ev) => {
 // ---------- Íconos ----------
 const ICONOS = {
   inicio: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
+  prestamos: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5v.01M18 14.5v.01"/>',
+  clientes: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.6a3.5 3.5 0 010 6.8"/><path d="M18 14.4c2.2.7 3.5 2.6 3.5 5.6"/>',
+  cuentas: '<path d="M3 7a2 2 0 012-2h12v3"/><path d="M3 7v11a2 2 0 002 2h14a1 1 0 001-1V9a1 1 0 00-1-1H5a2 2 0 01-2-1z"/><circle cx="16.5" cy="14" r="1.2"/>',
+  ajustes: '<path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h12M20 18h.01"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="18" r="2.2"/>',
   mas: '<path d="M12 5v14M5 12h14"/>',
   atras: '<path d="M15 5l-7 7 7 7"/>',
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   editar: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   borrar: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   whatsapp: '<path d="M3 21l1.6-4.8A8.5 8.5 0 1 1 8 19.6L3 21z"/><path d="M9 9.5c.5 2.5 2.5 4.5 5 5l1.5-1.5-2-1-1 .8c-1-.5-1.8-1.3-2.3-2.3l.8-1-1-2L9 9.5z"/>',
+  camara: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  nube: '<path d="M7 18a4 4 0 010-8 5.5 5.5 0 0110.7 1.3A3.4 3.4 0 0117 18H7z"/>',
+  'sin-red': '<path d="M2 8.8a15 15 0 0120 0M5 12.5a10 10 0 0114 0M8.5 16a5 5 0 017 0M12 19.5h.01M3 3l18 18"/>',
   flecha: '<path d="M9 5l7 7-7 7"/>',
   inventario: '<path d="M12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',
   engranaje: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/><circle cx="12" cy="12" r="7"/>',
+  // v2: módulos
+  negocio: '<path d="M4 9l1.5-5h13L20 9"/><path d="M4 9a2.7 2.7 0 005.3 0 2.7 2.7 0 005.4 0A2.7 2.7 0 0020 9"/><path d="M5 12v8h14v-8"/><path d="M10 20v-4h4v4"/>',
+  servicios: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5a1.5 1.5 0 011.5-1.5h3A1.5 1.5 0 0115 5v2"/><path d="M3 13h18"/>',
+  deudas: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  tarjeta: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+  metas: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+  reportes: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  calendario: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+  menu: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
 };
 
 export function icono(nombre, { tam = 24 } = {}) {
@@ -418,6 +452,10 @@ export function boton(texto, { variante = 'primario', tipo = 'button', bloque = 
   return html`<button type="${tipoSeguro}" class="${clases}"${A(attrs)}>${ic ? icono(ic, { tam: 20 }) : ''}${texto}</button>`;
 }
 
+export function tarjeta({ titulo, contenido, clase = '', attrs } = {}) {
+  return html`<section class="tarjeta ${clase}"${A(attrs)}>${titulo ? html`<h3 class="tarjeta__titulo">${titulo}</h3>` : ''}${contenido}</section>`;
+}
+
 export function cifra(pesos, { tam = 'm', signo = false } = {}) {
   const n = Math.round(Number(pesos) || 0);
   const tono = signo ? (n < 0 ? ' negativo' : n > 0 ? ' positivo' : '') : '';
@@ -429,8 +467,15 @@ export function etiqueta(texto, tono = 'neutro') {
   return html`<span class="etiqueta etiqueta--${esc(tono)}">${texto}</span>`;
 }
 
-export function fila({ titulo, subtitulo, derecha, ruta, attrs } = {}) {
+export function avatar(nombre) {
+  const partes = String(nombre ?? '').replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
+  const ini = ((partes[0]?.[0] || '') + (partes.length > 1 ? partes[1][0] : '')).toUpperCase() || '?';
+  return html`<span class="avatar" aria-hidden="true">${ini}</span>`;
+}
+
+export function fila({ titulo, subtitulo, derecha, ruta, attrs, avatar: av } = {}) {
   const cuerpo = html`
+    ${av !== undefined && av !== null && av !== '' ? html`<span class="fila__avatar" aria-hidden="true">${av}</span>` : ''}
     <div class="fila__cuerpo"><div class="fila__titulo">${titulo}</div>${subtitulo ? html`<div class="fila__sub">${subtitulo}</div>` : ''}</div>
     ${derecha !== undefined && derecha !== null && derecha !== '' ? html`<span class="fila__der">${derecha}</span>` : ''}`;
   if (ruta) return html`<a class="fila" href="#/${ruta}"${A(attrs)}>${cuerpo}</a>`;
@@ -468,6 +513,11 @@ export function campoDinero({ nombre, etiqueta: et, valor, requerido = false, ay
 export function campoFecha({ nombre, etiqueta: et, valor, requerido = false, min, max } = {}) {
   return campoBase({ nombre, etiqueta: et, requerido, control: (id) =>
     html`<input class="campo__control" id="${id}" name="${nombre}" type="date" value="${valor ?? ''}"${A({ min, max, required: requerido || null })}>` });
+}
+
+export function campoArea({ nombre, etiqueta: et, valor = '', filas = 3, placeholder = '' } = {}) {
+  return campoBase({ nombre, etiqueta: et, control: (id) =>
+    html`<textarea class="campo__control" id="${id}" name="${nombre}" rows="${Number(filas) || 3}" placeholder="${placeholder}">${valor ?? ''}</textarea>` });
 }
 
 export function selector({ nombre, etiqueta: et, opciones = [], valor, requerido = false, attrs } = {}) {

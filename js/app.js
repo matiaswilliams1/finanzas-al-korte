@@ -1,20 +1,27 @@
-// Finanzas al Korte — arranque: service worker, modo, datos, sincronización, barra y navegación.
+// Finanzas al Korte — arranque: service worker, modo, módulos, store, sincronización, barra y navegación dinámica.
 import * as store from './data/store.js';
 import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
+import * as registro from './modulos/registro.js';
 import { iniciarRouter, alCambiarRuta, repintar, atras } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
 
-// Cada pantalla se carga por separado con import(): si una falla, el resto de la app sigue.
-const PANTALLAS = ['entrada', 'guia', 'inicio', 'cliente', 'inventario', 'anotado', 'ajustes'];
-const SIN_MARCO = new Set(['entrada', 'guia']); // pantallas completas: sin barra ni navegación
-const TITULOS = { inicio: 'Finanzas al Korte', inventario: 'Inventario' };
+// Pantallas y módulos se cargan por separado con import(): si uno falla, el resto de la app sigue.
+const PANTALLAS = [
+  'entrada', 'inicio', 'ajustes', 'cuentas', 'clientes', 'prestamos', 'prestamo-form', 'prestamo-acciones',
+  'registrar', 'importar', 'guia', 'movimientos', 'inventario',
+];
+const MODULOS = ['personal', 'prestamos', 'compraventa'];
+const SIN_MARCO = new Set(['entrada']); // pantalla completa: sin barra ni navegación
 
 const PILL = { // [color, texto corto para el celular]
   sincronizado: ['ok', 'Guardado'], pendiente: ['pendiente', 'Falta subir'], subiendo: ['pendiente', 'Subiendo…'],
   'sin-conexion': ['off', 'Sin internet'], reconectar: ['pendiente', 'Guardar'], 'otra-cuenta': ['error', 'Otra cuenta'],
   error: ['error', 'Reintentar'], 'actualizar-app': ['error', 'Actualizar'],
 };
+
+let pestanaActual = null, tituloVisible = '';
+let firmaNav = '';
 
 document.addEventListener('touchstart', () => {}, { passive: true }); // sin esto, iPhone no muestra el toque (:active)
 
@@ -28,19 +35,16 @@ function registrarSW() {
   });
 }
 
-function pintarEsqueleto(conGoogle) {
+function pintarEsqueleto(perfil) {
   montar($('#barra'), html`
     <div class="barra__in">
       <button type="button" class="btn btn--texto btn--icono" id="btn-atras" aria-label="Volver" hidden>${icono('atras')}</button>
-      <span class="logo" id="logo"><img src="./icons/logo.svg" alt=""></span>
+      <span class="logo" id="logo"><span>Finanzas al</span><img src="./icons/logo.webp" alt="Korte"></span>
       <h1 class="barra__titulo" id="titulo-barra"></h1>
-      ${conGoogle ? html`<button type="button" class="pill pill--off" id="indicador" hidden></button>` : ''}
-      <a class="btn btn--texto btn--icono" id="btn-ajustes" href="#/ajustes" aria-label="Ajustes">${icono('engranaje')}</a>
-    </div>`);
-  montar($('#nav'), html`
-    <a class="nav__btn" href="#/inicio" data-pestana="inicio">${icono('inicio')}<span>Inicio</span></a>
-    <button type="button" class="btn btn--primario nav__anotar" data-anotar>+ Anotar</button>
-    <a class="nav__btn" href="#/inventario" data-pestana="inventario">${icono('inventario')}<span>Inventario</span></a>`);
+      ${perfil && perfil !== 'local' ? html`<button type="button" class="pill pill--off" id="indicador" hidden></button>` : ''}
+      ${perfil ? html`<a class="btn btn--texto btn--icono n-boton-ajustes" id="btn-ajustes" href="#/ajustes" aria-label="Ajustes">${icono('engranaje')}</a>` : ''}
+    </div>
+    <nav class="pestanas" id="pestanas" aria-label="Pantallas"></nav>`);
   $('#btn-atras').addEventListener('click', () => atras());
 }
 
@@ -48,6 +52,30 @@ function pintarEsqueleto(conGoogle) {
 async function abrirAnotar() {
   try { await (await import('./screens/registrar.js')).abrirRegistrar(); }
   catch (e) { console.error('Anotar:', e?.message); toast('No se pudo abrir «Anotar». Intenta de nuevo', { tipo: 'error' }); }
+}
+
+// Pestañas arriba: Mi negocio, Cuentas e Inventario (si vende). Abajo, un solo botón: «Anotar». Ajustes, en el engranaje.
+function pintarNav() {
+  if (!store.listo()) return;
+  const secs = registro.secciones(store.datos());
+  const firma = JSON.stringify(secs);
+  if (firma !== firmaNav) { // si nada cambió, no se repinta
+    firmaNav = firma;
+    montar($('#pestanas'), html`${secs.map((s) => html`<a class="pestana" href="#/${s.ruta}" data-seccion="${s.id}">${s.texto}</a>`)}`);
+    montar($('#nav'), html`<button type="button" class="btn btn--primario btn--bloque nav__anotar" data-anotar>+ Anotar</button>`);
+  }
+  marcarNav(secs);
+}
+
+// Las fichas de préstamo y cliente cuelgan de «Mi negocio»; lo que no es de ningún botón, del engranaje.
+const SECCION_DE = { prestamos: 'inicio', clientes: 'inicio' };
+function marcarNav(secs) {
+  const sec = secs.find((s) => s.id === (SECCION_DE[pestanaActual] || pestanaActual));
+  if (document.activeElement?.classList?.contains('pestana')) document.activeElement.blur(); // R6 #11: el botón tocado antes no se queda marcado junto al nuevo
+  $$('.pestana').forEach((a) => { if (sec && a.dataset.seccion === sec.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  const mas = $('#btn-ajustes');
+  if (sec) mas?.removeAttribute('aria-current'); else mas?.setAttribute('aria-current', 'page');
+  $('#titulo-barra').textContent = tituloVisible;
 }
 
 function pintarIndicador(est) {
@@ -65,17 +93,21 @@ function conectarRutas() {
   alCambiarRuta(({ nombre, def, titulo }) => {
     document.body.dataset.pantalla = nombre;
     document.body.classList.toggle('sin-shell', SIN_MARCO.has(nombre));
-    $('#btn-atras').hidden = !def.atras;
-    $('#logo').hidden = !!def.atras;
-    $('#titulo-barra').textContent = TITULOS[nombre] || titulo || '';
+    const tieneAtras = !!def.atras;
+    const atrasBtn = $('#btn-atras'); const logo = $('#logo'); const tit = $('#titulo-barra');
+    if (!atrasBtn) return;
+    atrasBtn.hidden = !tieneAtras;
+    logo.hidden = tieneAtras;
+    $('#pestanas').hidden = tieneAtras;
+    tituloVisible = tieneAtras ? (titulo || '') : ''; // en las principales el nombre ya está en la pestaña
+    tit.textContent = tituloVisible;
     document.title = nombre === 'inicio' || !titulo ? 'Finanzas al Korte' : `${titulo} · Finanzas al Korte`;
-    $$('#nav [data-pestana]').forEach((a) => { if (a.dataset.pestana === def.pestaña) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    if (def.pestaña === 'ajustes') $('#btn-ajustes').setAttribute('aria-current', 'page'); else $('#btn-ajustes').removeAttribute('aria-current');
+    pestanaActual = def.pestaña;
+    pintarNav();
   });
 }
 
 function mostrarFallo(mensaje) { // mensaje: texto o lista de párrafos
-  document.body.classList.add('sin-shell');
   montar($('#vista'), html`
     <div class="pantalla"><div class="vacia">
       <div class="vacia__titulo">No pudimos abrir Finanzas al Korte</div>
@@ -85,6 +117,18 @@ function mostrarFallo(mensaje) { // mensaje: texto o lista de párrafos
   $('#vista .btn').addEventListener('click', recargar);
 }
 
+async function cargarTodo() {
+  const pedidos = [
+    ...PANTALLAS.map((n) => [`screens/${n}`, import(`./screens/${n}.js`)]),
+    ...MODULOS.map((n) => [`modulos/${n}`, import(`./modulos/${n}.js`)]),
+    ['ui/ayuda', import('./ui/ayuda.js')],
+  ];
+  const res = await Promise.allSettled(pedidos.map(([, p]) => p));
+  res.forEach((r, i) => { if (r.status === 'rejected') console.error('No se pudo cargar', pedidos[i][0], r.reason?.message); });
+  const ayuda = res[res.length - 1];
+  if (ayuda.status === 'fulfilled') { try { ayuda.value.instalarAyuda(); } catch (e) { console.error('Ayuda:', e?.message); } }
+}
+
 async function arrancar() {
   registrarSW();
   const modo = localStorage.getItem('finanzas-al-korte.modo');
@@ -92,9 +136,8 @@ async function arrancar() {
   if (modo === 'local') perfil = 'local';
   else if (modo === 'google') { const s = auth.sesionGuardada(); if (s?.email) perfil = `g:${s.email}`; }
 
-  const cargas = await Promise.allSettled(PANTALLAS.map((n) => import(`./screens/${n}.js`)));
-  cargas.forEach((r, i) => { if (r.status === 'rejected') console.error('No se pudo cargar', PANTALLAS[i], r.reason?.message); });
-  pintarEsqueleto(modo === 'google' && !!perfil);
+  await cargarTodo();
+  pintarEsqueleto(perfil);
   conectarRutas();
 
   if (!perfil) { // sin modo elegido: solo la pantalla de entrada
@@ -108,12 +151,15 @@ async function arrancar() {
     await store.iniciar({ perfil });
   } catch (e) {
     console.error('No se pudo abrir el almacenamiento:', e?.message);
-    mostrarFallo(e?.name === 'BaseBloqueada' ? 'Está abierta en otra pestaña: ciérrala y vuelve a intentar.'
+    document.body.classList.add('sin-shell');
+    const aviso = e?.name === 'BaseBloqueada' ? ['Está abierta en otra pestaña: ciérrala y vuelve a intentar.']
       : /versión más nueva/.test(e?.message || '') ? [e.message, 'Cierra y vuelve a abrir la app para que se actualice.']
-      : ['No pudimos abrir tus datos en este aparato.', 'Si estás en una ventana privada, ábrela en una normal.']);
+      : ['No pudimos abrir tus datos en este aparato.', 'Si estás en una ventana privada, ábrela en una normal.'];
+    mostrarFallo(aviso);
     return;
   }
 
+  import('./screens/clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {});
   sync.iniciar();
   pintarIndicador(sync.estado());
   sync.suscribir(pintarIndicador);
@@ -121,12 +167,16 @@ async function arrancar() {
     sync.sincronizar({ interactivo: true }).catch(() => toast('No se pudo guardar en Google. Intenta de nuevo', { tipo: 'error' }));
   });
 
+  const aplicarLetra = () => document.documentElement.classList.toggle('letra-grande', !!store.ajustes()?.letraGrande);
+  aplicarLetra();
   delegar($('#nav'), 'click', '[data-anotar]', abrirAnotar);
+  pintarNav();
   let pendiente = null;
   store.suscribir(({ tipo }) => {
     if (tipo === 'ya-borrado') toast('Esto ya se había borrado', { tipo: 'error', fijo: true });
+    aplicarLetra();
     clearTimeout(pendiente);
-    pendiente = setTimeout(repintar, 120);
+    pendiente = setTimeout(() => { pintarNav(); repintar(); }, 120);
   });
 
   iniciarRouter({ inicial: 'inicio' });
@@ -134,5 +184,6 @@ async function arrancar() {
 
 arrancar().catch((e) => {
   console.error('Error de arranque:', e?.message);
+  document.body.classList.add('sin-shell');
   mostrarFallo('Ocurrió un error al arrancar. Tus datos no se tocaron.');
 });

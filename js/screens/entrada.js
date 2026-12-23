@@ -20,7 +20,7 @@ registrarPantalla('entrada', {
     montar(cont, html`
       <div class="entrada">
         <div class="pila centro">
-          <div class="logo logo--grande"><img src="./icons/logo.svg" alt=""></div>
+          <img class="logo-grande" src="./icons/logo.webp" alt="Korte, productos de barbería" width="1003" height="389">
           <h1>Finanzas al Korte</h1>
           <p class="texto-2">Lo que tienes, lo que te deben y lo que vendes</p>
         </div>
