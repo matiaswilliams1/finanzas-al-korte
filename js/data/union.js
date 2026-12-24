@@ -1,5 +1,5 @@
 // Unión de documentos por registro (módulo puro). Gana el updatedAt más reciente; nunca se pierde un id.
-import { COLECCIONES, VERSION_ESQUEMA, FECHA_FABRICA, nuevoId } from './esquema.js';
+import { COLECCIONES, VERSION_ESQUEMA, FECHA_FABRICA } from './esquema.js';
 import { unirEdiciones } from '../core/deudas.js';
 
 function estable(v) {
@@ -7,6 +7,18 @@ function estable(v) {
     x && typeof x === 'object' && !Array.isArray(x)
       ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : x);
+}
+
+/** Hora de un cambio nuevo: siempre después de lo que reemplaza, aunque el reloj del celular esté atrasado. */
+export const horaTras = (previa, en = new Date().toISOString()) => (previa && previa >= en ? new Date(Date.parse(previa) + 1).toISOString() : en);
+
+/** ¿`de` trae algo que `a` no tiene, o lo trae más reciente? */
+export function traeAlgo(de, a) {
+  for (const [c, lista] of Object.entries(de.colecciones || {})) {
+    const horas = new Map((a.colecciones?.[c] || []).map((r) => [r.id, r.updatedAt || '']));
+    for (const r of lista || []) if (!horas.has(r.id) || (r.updatedAt || '') > horas.get(r.id)) return true;
+  }
+  return (de.ajustes?.updatedAt || '') > (a.ajustes?.updatedAt || '');
 }
 
 export function unirRegistros(a, b) {
@@ -41,9 +53,35 @@ function unirCuentas(a, b) {
   const g = unirRegistros(a, b);
   const p = g === a ? b : a;
   if (!g?.saldoPorPoner || g.deleted || !p || p.deleted || p.saldoPorPoner) return g;
+  if (g.saldoQuitado > p.updatedAt && g.createdAt === p.createdAt) return g; // se le quitó a propósito después, y a esa misma: no a otra que nació aparte en otro celular
   // Un instante después de las dos: así otra pestaña que tenga la versión sin saldo no la guarda encima.
   const t = Date.parse(g.updatedAt);
   return { ...g, saldoInicial: p.saldoInicial, saldoPorPoner: false, ...(t && { updatedAt: new Date(t + 1).toISOString() }) };
+}
+
+// La app no deja borrar un cliente con deudas, un producto con movimientos ni una cuenta con plata que entró o salió.
+// Si un celular lo borró mientras el otro lo usaba, vuelve: si no, quedaría una deuda «Sin nombre» o plata por fuera del Capital.
+function revivirUsados(cols, local, remoto) {
+  const vivos = (c) => cols[c].filter((r) => !r.deleted);
+  const sinPrestamo = new Set(cols.prestamos.filter((p) => p.deleted).map((p) => p.id)); // sus abonos no cuentan ni se ven
+  const usados = {
+    clientes: () => vivos('prestamos').map((p) => p.clienteId),
+    productos: () => vivos('movInventario').map((m) => m.productoId),
+    cuentas: () => [
+      ...vivos('movimientos').flatMap((m) => [m.cuentaId, m.cuentaDestinoId]), ...vivos('movInventario').map((m) => m.cuentaId),
+      ...vivos('pagos').filter((g) => g.tipo === 'pago' && !sinPrestamo.has(g.prestamoId)).map((g) => g.cuentaId),
+      ...vivos('prestamos').filter((p) => p.entregado > 0 && !p.importado && p.origen !== 'venta').map((p) => p.cuentaId),
+    ],
+  };
+  for (const [c, de] of Object.entries(usados)) {
+    if (!cols[c].some((r) => r.deleted)) continue;
+    const ids = new Set(de());
+    cols[c] = cols[c].map((r) => {
+      if (!r.deleted || !ids.has(r.id)) return r;
+      const conDatos = [local, remoto].map((d) => d.colecciones?.[c]?.find((x) => x.id === r.id)).filter((x) => x?.nombre);
+      return conDatos.length ? { ...conDatos.reduce(unirRegistros), deleted: false, updatedAt: horaTras(r.updatedAt, r.updatedAt) } : r;
+    });
+  }
 }
 
 export function unirDocumentos(local, remoto) {
@@ -60,6 +98,7 @@ export function unirDocumentos(local, remoto) {
     }
     colecciones[c] = [...mapa.values()].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   }
+  revivirUsados(colecciones, local, remoto);
   return {
     app: 'finanzas-al-korte',
     version: Math.max(local.version || 1, remoto.version || 1, VERSION_ESQUEMA),
@@ -78,7 +117,7 @@ const sinMarca = (r) => estable({ ...r, updatedAt: undefined });
 export function volverADocumento(actual, copia, ajustesCopia, en = new Date().toISOString()) {
   const todos = [actual, copia].flatMap((d) => Object.values(d.colecciones).flat()).map((r) => r.updatedAt || '');
   const tope = todos.reduce((m, x) => (x > m ? x : m), '');
-  const t = tope >= en ? new Date(Date.parse(tope) + 1).toISOString() : en; // un reloj adelantado no le gana a volver
+  const t = horaTras(tope, en); // un reloj adelantado no le gana a volver
   const colecciones = {};
   let cambios = 0, traeViejo = false;
   for (const c of new Set([...Object.keys(actual.colecciones), ...Object.keys(copia.colecciones)])) {
@@ -93,7 +132,7 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
         cambios++;
         if (mio && (mio.deleted || (mio.updatedAt || '') > (suyo.updatedAt || ''))) traeViejo = true;
       } else if (!queda && hay) cambios++;
-      return queda ? { ...suyo, updatedAt: t } : { ...(mio || suyo), deleted: true, updatedAt: t };
+      return queda ? { ...suyo, updatedAt: t, ...(suyo.saldoPorPoner && { saldoQuitado: t }) } : { ...(mio || suyo), deleted: true, updatedAt: t };
     });
   }
   // El calendario es de la cuenta de Google: se queda el de ahora. Las listas de «ya hecho» que la copia no traía quedan vacías.
@@ -102,6 +141,13 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
   if (actual.ajustes?.calendario === undefined) delete ajustes.calendario;
   else ajustes.calendario = actual.ajustes.calendario;
   return { doc: { ...actual, ajustes, colecciones }, cambios, traeViejo };
+}
+
+// De lo borrado solo queda la marca: nombre, cédula, dirección y demás datos de la persona no siguen guardados ni viajan en las copias o en Drive.
+// Las fotos no: su marca dice qué archivo falta quitar.
+export function soloLaMarca(doc, antesDe) {
+  const vaciar = (r) => (r.deleted && (r.updatedAt || '') < antesDe ? { id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, deleted: true } : r);
+  return { ...doc, colecciones: Object.fromEntries(Object.entries(doc.colecciones).map(([c, l]) => [c, c === 'fotos' ? l : l.map(vaciar)])) };
 }
 
 const nombreCuenta = (c) => `${String(c.nombre || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()}|${c.tipo || ''}`;
@@ -120,6 +166,7 @@ export function sinCuentasRepetidas(local, otro, en = new Date().toISOString()) 
   const resto = JSON.stringify([local.ajustes, Object.entries(local.colecciones).filter(([c]) => c !== 'cuentas').map(([, l]) => l.filter((r) => !r.deleted))]);
   const usada = (c) => resto.includes(JSON.stringify(c.id));
   const aparte = []; // [id viejo, id nuevo], como van en el texto del registro
+  const marca = (...rs) => { const u = rs.map((r) => r.updatedAt || '').sort().pop(); return en ? horaTras(u, en) : u; };
   let cambio = false;
   const cuentas = local.colecciones.cuentas.flatMap((c) => {
     if (c.deleted) return [c];
@@ -127,24 +174,24 @@ export function sinCuentasRepetidas(local, otro, en = new Date().toISOString()) 
     if (misma) {
       if (misma.createdAt === c.createdAt || misma.saldoInicial === c.saldoInicial || misma.saldoPorPoner || c.saldoPorPoner) return [c];
       cambio = true;
-      const queda = { ...misma, updatedAt: en || misma.updatedAt };
+      const queda = { ...misma, updatedAt: en ? marca(misma, c) : misma.updatedAt };
       if (!usada(c)) return [queda];
-      const id = nuevoId();
+      const id = `${c.id}-${String(c.createdAt).replace(/\D/g, '')}`; // fijo: si se corta el internet, el segundo intento no crea otra
       aparte.push([JSON.stringify(c.id), JSON.stringify(id)]);
-      return [queda, { ...c, id, nombre: `${c.nombre} 2`, updatedAt: en || c.updatedAt }];
+      return [queda, { ...c, id, nombre: `${c.nombre} 2`, updatedAt: marca(c) }];
     }
     if (usada(c)) return [c];
     const i = nuevas.findIndex((o) => nombreCuenta(o) === nombreCuenta(c) && !(o.saldoPorPoner && !c.saldoPorPoner)); // un saldo escrito aquí no se cambia por uno sin poner
     if (i < 0) return [c];
     nuevas.splice(i, 1);
     cambio = true;
-    return [{ ...c, deleted: true, updatedAt: en || c.updatedAt }];
+    return [{ ...c, deleted: true, updatedAt: marca(c) }];
   });
   if (!cambio) return local;
   const conLaNueva = (r) => {
     const antes = JSON.stringify(r);
     const texto = aparte.reduce((t, [viejo, nuevo]) => t.replaceAll(viejo, nuevo), antes);
-    return texto === antes ? r : { ...JSON.parse(texto), updatedAt: en || r.updatedAt };
+    return texto === antes ? r : { ...JSON.parse(texto), updatedAt: marca(r) };
   };
   const demas = aparte.length ? Object.fromEntries(Object.entries(local.colecciones).map(([c, l]) => [c, l.map(conLaNueva)])) : local.colecciones;
   return { ...local, colecciones: { ...demas, cuentas } };

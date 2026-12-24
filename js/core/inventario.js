@@ -129,8 +129,11 @@ export function validarVenta({ producto, movs, unidades, valor, cuentaId, credit
   else if (producto && !producto.propio) {
     const sinEsta = (movs || []).filter((m) => m.id !== editandoId);
     const disp = estadoProducto(producto, sinEsta).unidades;
+    const createdAt = (movs || []).find((m) => m.id === editandoId)?.createdAt || '9'; // al editar, la venta sigue en su puesto del día
+    // Si la historia ya venía en negativo (dos celulares vendieron lo último), eso no tranca lo nuevo.
+    const antes = estadoProducto(producto, movs || []).minUnidades;
     if (unidades > disp) e.unidades = disp <= 0 ? 'No tienes unidades de este producto' : `Solo tienes ${textoUnidades(disp)}`;
-    else if (esFechaValida(fecha) && estadoProducto(producto, [...sinEsta, { id: '__v', productoId: producto.id, tipo: 'venta', unidades, valor: 1, fecha, createdAt: '9' }]).minUnidades < 0) e.unidades = 'En esa fecha todavía no tenías esas unidades: revisa la fecha de la venta';
+    else if (esFechaValida(fecha) && estadoProducto(producto, [...sinEsta, { id: '__v', productoId: producto.id, tipo: 'venta', unidades, valor: 1, fecha, createdAt }]).minUnidades < antes) e.unidades = 'En esa fecha todavía no tenías esas unidades: revisa la fecha de la venta';
   }
   if (!esEntero(valor) || valor < 1) e.valor = 'Escribe el valor de la venta';
   if (credito) { if (!clienteId) e.clienteId = 'Elige el cliente al que le vendes a crédito'; }

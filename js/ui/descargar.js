@@ -1,10 +1,10 @@
-// Baja un archivo al celular o computador, sin servidor. Devuelve 'descargas', 'compartir' o '' (la persona lo canceló).
+// Baja un archivo al celular o computador, sin servidor. Devuelve 'descargas', 'compartir' o '' (no quedó: la persona lo canceló o falló).
 export async function descargarArchivo(nombre, contenido, mime) {
   const archivo = new File([contenido], nombre, { type: mime });
   // La app instalada en iPhone no tiene descargas: ahí se abre el menú de compartir («Guardar en Archivos»).
   if (navigator.standalone && navigator.canShare?.({ files: [archivo] })) {
     try { await navigator.share({ files: [archivo] }); return 'compartir'; }
-    catch (e) { if (e?.name === 'AbortError') return ''; } // si falló por otra cosa, se intenta la descarga normal
+    catch { return ''; } // la canceló o falló: sin descargas no se puede decir que quedó guardado
   }
   const url = URL.createObjectURL(archivo);
   const a = document.createElement('a');

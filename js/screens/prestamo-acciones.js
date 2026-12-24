@@ -84,11 +84,10 @@ export async function noPago(prestamoId) {
 
 /** Anota la promesa (o la quita con fecha null) en esos préstamos. Es solo una nota: no toca cuotas, saldo ni recargo. */
 async function guardarPromesa(prestamoIds, fecha) {
-  const antes = prestamoIds.map((id) => [id, store.obtener('prestamos', id)?.promesa || null]);
   const promesa = fecha ? { fecha, en: new Date().toISOString() } : null;
-  for (const id of prestamoIds) await store.actualizar('prestamos', id, { promesa });
+  const deshacer = await store.juntos((t) => { for (const id of prestamoIds) t.actualizar('prestamos', id, { promesa }); });
   toast(fecha ? `Anotado: quedó de pagar ${cuandoPromesa(fecha, hoy())}` : 'Promesa quitada', { tipo: 'ok', accion: { texto: 'Deshacer', alTocar: async () => {
-    for (const [id, p] of antes) await store.actualizar('prestamos', id, { promesa: p });
+    await deshacer();
     toast('Listo, se deshizo');
   } } });
 }
@@ -267,20 +266,23 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
       mostrarErrores(form, {});
       // Si ese día decía «No abonó» y llegó con la plata, la marca se quita sola («Deshacer» la devuelve).
       const marca = otros().find((x) => x.tipo === 'nopago' && x.fecha === v.fecha);
-      if (marca) await store.borrar('pagos', marca.id);
+      const campos = { valor: v.valor, fecha: v.fecha, cuentaId: v.cuentaId, nota: v.nota };
+      let c;
+      const deshacer = await store.juntos((t) => {
+        if (marca) t.borrar('pagos', marca.id);
+        if (editado) t.actualizar('pagos', pagoId, campos);
+        else c = t.crear('pagos', crearPago({ prestamoId, ...campos }));
+      });
       if (editado) {
-        await store.actualizar('pagos', pagoId, { valor: v.valor, fecha: v.fecha, cuentaId: v.cuentaId, nota: v.nota });
         toast('Abono actualizado', { tipo: 'ok' });
         cerrar(pagoId);
       } else {
-        const c = await store.crear('pagos', crearPago({ prestamoId, valor: v.valor, fecha: v.fecha, cuentaId: v.cuentaId, nota: v.nota }));
         const queda = estadoPrestamo(p, store.datos().pagos.filter((x) => x.prestamoId === prestamoId), hoyF).saldo;
-        const deshacer = { texto: 'Deshacer', alTocar: async () => {
-          await store.borrar('pagos', c.id);
-          if (marca) await store.actualizar('pagos', marca.id, { deleted: false });
+        const accion = { texto: 'Deshacer', alTocar: async () => {
+          await deshacer();
           toast(`Se borró el abono de ${cliente?.nombre || 'ese cliente'}: ${formatoPesos(v.valor)}`, { duracion: 5000 });
         } };
-        const opciones = { tipo: 'ok', duracion: 8000, enlace: avisarCliente(prestamoId, c), accion: deshacer };
+        const opciones = { tipo: 'ok', suena: 'moneda', duracion: 8000, enlace: avisarCliente(prestamoId, c), accion };
         if (queda === 0) celebrar(textoTermino(store.datos(), p, hoyF), { ...opciones, tipo: 'fin' });
         else {
           const { total } = loQueDebe(store.datos(), p.clienteId, hoyF);

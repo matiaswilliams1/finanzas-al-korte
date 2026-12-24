@@ -1,16 +1,17 @@
 // Ajustes: la cuenta de Google, la pantalla, el recordatorio y la copia de los datos.
-import { registrarPantalla, ir } from '../ui/router.js';
+import { registrarPantalla, ir, enTurno } from '../ui/router.js';
 import { html, montar, delegar, boton, fila, campoTexto, confirmar, toast, $, recargar } from '../ui/ui.js';
+import { conSonido, ponerSonido } from '../ui/sonido.js';
 import * as store from '../data/store.js';
 import * as auth from '../data/auth.js';
 import * as sync from '../data/sync.js';
-import { documentoVacio, modulosEfectivos } from '../data/esquema.js';
+import { modulosEfectivos } from '../data/esquema.js';
 import { hoy, formatoCorto } from '../core/fechas.js';
 import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { guardarCopia, recuperar } from './copia.js';
 
-const VERSION_APP = '4'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '5'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
@@ -25,8 +26,7 @@ async function entrarConGoogle(el) {
   el.disabled = true;
   try {
     const sesion = await auth.iniciarSesion();
-    await store.pasarA(`g:${sesion.email}`);
-    localStorage.setItem('finanzas-al-korte.modo', 'google'); // solo si todo salió bien
+    await store.pasarA(`g:${sesion.email}`, () => localStorage.setItem('finanzas-al-korte.modo', 'google'));
     recargar();
   } catch (e) {
     console.error('Entrar con Google:', e?.message);
@@ -38,13 +38,15 @@ async function entrarConGoogle(el) {
 async function cerrarSesion() {
   const ok = await confirmar({
     titulo: '¿Cerrar sesión?',
-    mensaje: store.pendientes() ? 'Lo último que anotaste todavía no ha subido a Google. Queda en este aparato y sube cuando vuelvas a entrar con la misma cuenta.' : 'Tus datos quedan en tu Google Drive. Para verlos, entra otra vez con la misma cuenta.',
+    mensaje: store.pendientes() ? 'Lo último que anotaste todavía no ha subido a Google. Queda en este aparato y sube cuando vuelvas a entrar con la misma cuenta.' : 'Tus datos quedan en tu Google Drive y en este aparato. Para verlos, entra otra vez con la misma cuenta.',
     aceptar: 'Cerrar sesión',
   });
   if (!ok) return;
   auth.cerrarSesion();
-  history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
-  recargar();
+  enTurno(() => { // después del «atrás» de la pregunta: en iPhone desharía el cambio
+    history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
+    recargar();
+  });
 }
 
 async function borrarTodo() {
@@ -58,8 +60,9 @@ async function borrarTodo() {
   });
   if (!ok) return;
   if (hay && !(await guardarCopia())) { toast('No se borró nada: primero guarda la copia', { tipo: 'error', duracion: 6000 }); return; }
-  const vacio = documentoVacio();
-  await store.volverACopia({ ...vacio, ajustes: { ...vacio.ajustes, guia: null } }); // sin esto la guía no volvería a salir
+  await store.borrarTodo();
+  import('./clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {}); // si falla, se sueltan al volver a abrir
+  import('./importar.js').then((m) => m.guardarTexto('')).catch(() => {}); // la lista pegada sin guardar
   ir('guia', {}, { reemplaza: true });
 }
 
@@ -90,6 +93,7 @@ registrarPantalla('ajustes', {
         <div class="tarjeta pila">
           ${interruptor('letraGrande', 'Letra grande', 'Agranda los textos de toda la app.', aj.letraGrande)}
           ${interruptor('inventario', 'Usar inventario', 'Para los productos que vendes.', modulosEfectivos(aj, d).has('compraventa'))}
+          ${interruptor('sonido', 'Sonidos', 'Solo cuando anotas plata, cuando alguien termina de pagarte o si algo falla. Con el celular en silencio no suena.', conSonido())}
         </div>
       </section>
 
@@ -124,17 +128,19 @@ registrarPantalla('ajustes', {
       copia: () => guardarCopia(),
       recuperar: () => $('[data-ajuste="archivo"]', cont).click(),
       borrar: () => borrarTodo(),
-      calendario: () => {
+      calendario: async () => {
         const { horaRecordatorio: principal } = store.ajustes();
         if (!principal) { toast('Primero elige la hora del recordatorio', { tipo: 'error' }); return; }
         // La principal va primero: conserva el mismo evento si ya lo habías agregado.
-        descargarArchivo('finanzas-al-korte-recordatorio.ics', generarICS([principal, ...horasDeAviso(store.ajustes()).filter((x) => x !== principal)], hoy()), 'text/calendar;charset=utf-8');
-        toast('Abre el archivo para agregarlo a tu calendario', { tipo: 'ok' });
+        const quedo = await descargarArchivo('finanzas-al-korte-recordatorio.ics', generarICS([principal, ...horasDeAviso(store.ajustes()).filter((x) => x !== principal)], hoy()), 'text/calendar;charset=utf-8');
+        if (quedo) toast('Abre el archivo para agregarlo a tu calendario', { tipo: 'ok' });
+        else toast('No se guardó el recordatorio', { tipo: 'error' });
       },
     };
     const cambios = {
       archivo: async (el) => { const f = el.files?.[0]; el.value = ''; if (f) await recuperar(f); },
       letraGrande: (el) => store.guardarAjustes({ letraGrande: el.checked }), // app.js la aplica al guardarse
+      sonido: async (el) => ponerSonido(el.checked),
       inventario: (el) => store.guardarAjustes({ modulos: { prestamos: true, compraventa: el.checked } }),
       hora: async (el) => { await store.guardarAjustes({ horaRecordatorio: el.value || null }); toast(el.value ? 'Hora guardada' : 'Recordatorio apagado', { tipo: 'ok' }); },
     };

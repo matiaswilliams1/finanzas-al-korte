@@ -57,16 +57,18 @@ export async function asegurarCarpetas(token) {
   if (!carpetaId) carpetaId = await crearCarpeta(token, NOMBRE_CARPETA);
   let fotosId = (await buscar(token, `name='fotos' and '${carpetaId}' in parents and ${F}`))[0]?.id;
   if (!fotosId) fotosId = await crearCarpeta(token, 'fotos', carpetaId);
-  localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ carpetaId, fotosId }));
+  guardarCache({ carpetaId, fotosId });
   return { carpetaId, fotosId };
 }
 
 export async function buscarArchivoDatos(token, carpetaId) {
   const f = (await buscar(token, `name='${NOMBRE_DATOS}' and '${comilla(carpetaId)}' in parents and trashed=false`))[0];
-  if (!f) return null;
-  guardarCache({ archivoId: f.id });
-  return { id: f.id, version: f.version };
+  return f ? { id: f.id } : null;
 }
+
+// El archivo con el que este aparato ya se juntó.
+export const archivoUnido = () => leerCache().archivoId;
+export const recordarUnido = (archivoId) => guardarCache({ archivoId });
 
 export async function leerVersion(token, archivoId) {
   const r = await pedir(token, `${API}/${archivoId}?fields=version`);
@@ -87,16 +89,19 @@ function multipart(meta, blob, tipo) {
 export async function crearDatos(token, carpetaId, doc) {
   const m = multipart({ name: NOMBRE_DATOS, parents: [carpetaId], mimeType: 'application/json' }, new Blob([JSON.stringify(doc)]), 'application/json');
   const r = await pedir(token, `${SUBIDA}?uploadType=multipart&fields=id`, { method: 'POST', ...m });
-  const { id } = await r.json();
-  guardarCache({ archivoId: id });
-  return { id };
+  return { id: (await r.json()).id };
 }
 
+/** Devuelve la versión en que quedó el archivo (o nada, si Drive no la dice). */
 export async function subirDatos(token, archivoId, doc) {
-  await pedir(token, `${SUBIDA}/${archivoId}?uploadType=media`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) });
+  const r = await pedir(token, `${SUBIDA}/${archivoId}?uploadType=media&fields=version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) });
+  return (await r.json().catch(() => ({}))).version;
 }
 
 export async function subirFoto(token, fotosId, nombre, blob) {
+  // Si se cortó el internet justo después de subirla, ya está allá: otra copia quedaría suelta aunque la persona borre la foto.
+  const ya = (await buscar(token, `name='${comilla(nombre)}' and '${comilla(fotosId)}' in parents and trashed=false`))[0];
+  if (ya) return { id: ya.id };
   const m = multipart({ name: nombre, parents: [fotosId] }, blob, blob.type || 'image/jpeg');
   const r = await pedir(token, `${SUBIDA}?uploadType=multipart&fields=id`, { method: 'POST', ...m });
   return { id: (await r.json()).id };

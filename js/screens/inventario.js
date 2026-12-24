@@ -6,7 +6,7 @@ import { ayuda } from '../ui/ayuda.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
 import { esFechaValida, formatoFecha, formatoCorto, hoy } from '../core/fechas.js';
 import { nuevoId } from '../data/esquema.js';
-import { normalizarNombre } from '../core/nota.js';
+import { normalizarNombre, moraImportar } from '../core/nota.js';
 import { calcularPorcentaje, calcularTotal, calcularCuota, validarPrestamo, cronograma, fechaCierre, estadoPrestamo, crearPago } from '../core/prestamos.js';
 import * as anotar from '../core/anotar.js';
 import { palabrasCredito, negocioAlGuardar } from '../core/perfil.js';
@@ -107,7 +107,7 @@ export function negocioDeProducto(d) {
 }
 const filaVivo = (rotulo, valor, clase = '') => html`<div class="ng-vivo__fila"><span class="texto-2">${rotulo}</span><b class="${clase}">${valor}</b></div>`;
 /** Aviso con «Deshacer» (después de borrar o de guardar). */
-export const avisoConDeshacer = (texto, deshacer, tipo = 'ok', enlace) => toast(texto, { tipo, duracion: 6000, enlace, accion: { texto: 'Deshacer', alTocar: async () => {
+export const avisoConDeshacer = (texto, deshacer, tipo = 'ok', enlace, suena) => toast(texto, { tipo, suena, duracion: 6000, enlace, accion: { texto: 'Deshacer', alTocar: async () => {
   try { await deshacer(); toast('Listo, se deshizo', { tipo: 'ok' }); }
   catch (e) { console.error('Deshacer:', e?.message); toast('No se pudo deshacer', { tipo: 'error' }); }
 } } });
@@ -147,11 +147,11 @@ function listaProductos(d, q) {
       ? listaVacia({ titulo: 'Sin resultados' })
       : listaVacia({ titulo: 'Aún no tienes productos' });
   }
-  const bloque = (titulo, lista) => (lista.length ? html`<div class="pila pila--chica"><div class="seccion-titulo">${titulo}</div><div class="lista">${lista.map((x) => filaProducto(x.p, x.est, d))}</div></div>` : '');
+  const bloque = (titulo, lista) => (lista.length ? html`<div class="pila pila--chica"><div class="seccion-titulo">${titulo}</div><div class="lista bento">${lista.map((x) => filaProducto(x.p, x.est, d))}</div></div>` : '');
   return html`<div class="pila pila--grande">
     ${bloque('En inventario', enStock)}
     ${bloque('Agotados', agotados)}
-    ${archivados.length ? html`<details class="detalles"><summary>Archivados (${archivados.length})</summary><div class="lista">${archivados.map((x) => filaProducto(x.p, x.est, d))}</div></details>` : ''}
+    ${archivados.length ? html`<details class="detalles"><summary>Archivados (${archivados.length})</summary><div class="lista bento">${archivados.map((x) => filaProducto(x.p, x.est, d))}</div></details>` : ''}
   </div>`;
 }
 
@@ -257,14 +257,16 @@ function renderProducto(cont, { id } = {}) {
     editar: () => abrirFormProducto({ id }),
     'no-propio': async () => {
       // Lo que ya se vendió sin existencias se queda así: si no, la historia quedaría en negativo y trancaría compras y ventas.
-      for (const x of est.ventas.filter((x) => x.sinHaber)) await store.actualizar('movInventario', x.movId, { propio: true });
-      await store.actualizar('productos', id, { propio: false });
+      await store.juntos((t) => {
+        for (const x of est.ventas.filter((x) => x.sinHaber)) t.actualizar('movInventario', x.movId, { propio: true });
+        t.actualizar('productos', id, { propio: false });
+      });
       toast('Listo: vuelve a contar existencias', { tipo: 'ok' });
     },
     ajuste: () => abrirAjuste(id),
     'quitar-foto': async () => {
       if (!(await confirmar({ titulo: 'Quitar foto', mensaje: `¿Quitar la foto de «${p.nombre}»?`, aceptar: 'Quitar', peligro: true }))) return;
-      for (const f of d.fotos.filter((x) => x.productoId === id)) await store.borrar('fotos', f.id);
+      await store.juntos((t) => { for (const f of d.fotos.filter((x) => x.productoId === id)) t.borrar('fotos', f.id); });
     },
     archivar: async () => {
       const archivar = !p.archivado; // store.actualizar cambia el mismo objeto p
@@ -276,15 +278,10 @@ function renderProducto(cont, { id } = {}) {
       if (!(await confirmar({ titulo: 'Borrar producto', mensaje: `¿Borrar «${p.nombre}»?`, aceptar: 'Borrar', peligro: true }))) return;
       const fotos = [];
       for (const f of d.fotos.filter((x) => x.productoId === id)) fotos.push({ id: f.id, blob: await store.blobFoto(f.id) }); // borrar quita el archivo
-      for (const f of fotos) await store.borrar('fotos', f.id);
-      await store.borrar('productos', id);
+      const deshacer = await store.juntos((t) => { for (const f of fotos) t.borrar('fotos', f.id); t.borrar('productos', id); });
       borradoConDeshacer('Producto borrado', async () => {
-        await store.actualizar('productos', id, { deleted: false });
-        for (const f of fotos) {
-          if (f.blob) await store.guardarBlobFoto(f.id, f.blob);
-          const r = await store.actualizar('fotos', f.id, { deleted: false });
-          if (r.driveBorrado) await store.actualizar('fotos', f.id, { driveId: null, driveBorrado: false }); // se vuelve a subir
-        }
+        for (const f of fotos) if (f.blob) await store.guardarBlobFoto(f.id, f.blob);
+        await deshacer();
       });
     },
   });
@@ -378,14 +375,17 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
       const campos = { nombre, suelto: esSuelto, costo, precio, negocioId: negocioAlGuardar(null, existente, negocioDeProducto(d)), minimo, archivado: existente?.archivado || false, nota: v.nota || '' };
-      const p = existente ? await store.actualizar('productos', existente.id, campos) : await store.crear('productos', campos);
-      if (unidades > 0) {
-        await store.crear('movInventario', {
-          productoId: p.id, tipo: 'compra', unidades, valor: costo * unidades, fecha: hoy(),
-          cuentaId: v.cuentaId || null, clienteId: null, prestamoId: null, negocioId: campos.negocioId,
-          nota: v.cuentaId ? '' : 'Lo que ya tenía',
-        });
-      }
+      let p;
+      await store.juntos((t) => {
+        p = existente ? t.actualizar('productos', existente.id, campos) : t.crear('productos', campos);
+        if (unidades > 0) {
+          t.crear('movInventario', {
+            productoId: p.id, tipo: 'compra', unidades, valor: costo * unidades, fecha: hoy(),
+            cuentaId: v.cuentaId || null, clienteId: null, prestamoId: null, negocioId: campos.negocioId,
+            nota: v.cuentaId ? '' : 'Lo que ya tenía',
+          });
+        }
+      });
       toast(existente ? 'Cambios guardados' : '¡Producto guardado!', { tipo: 'ok' });
       cerrar(p.id);
     });
@@ -395,6 +395,8 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
 // ---------- Compra de mercancía ----------
 
 const movsSin = (movs, id) => movs.filter((m) => m.id !== id);
+/** ¿Con estos movimientos le faltarían unidades a una venta, más que ahora? Lo que ya venía mal se deja arreglar. */
+const faltarian = (p, nuevos) => !!p && estadoProducto(p, nuevos).minUnidades < estadoProducto(p, store.datos().movInventario).minUnidades;
 
 export async function abrirCompra({ productoId = null, id = null } = {}) {
   const editado = id ? store.obtener('movInventario', id) : null;
@@ -427,7 +429,7 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
 
     $('[data-eliminar]', form)?.addEventListener('click', async () => {
       const p = store.obtener('productos', editado.productoId);
-      if (p && estadoProducto(p, movsSin(store.datos().movInventario, id)).minUnidades < 0) { toast('Ya vendiste esas unidades: no se puede borrar la compra.', { tipo: 'error' }); return; }
+      if (faltarian(p, movsSin(store.datos().movInventario, id))) { toast('Ya vendiste esas unidades: no se puede borrar la compra.', { tipo: 'error' }); return; }
       const despues = editado.cuentaId ? 'La plata vuelve a la cuenta.' : 'Las unidades salen del inventario.';
       if (!(await confirmar({ titulo: 'Borrar compra', mensaje: `¿Borrar esta compra de ${formatoPesos(editado.valor)}? ${despues}`, aceptar: 'Borrar', peligro: true }))) return;
       await store.borrar('movInventario', id);
@@ -441,8 +443,9 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
       const valor = Number.isInteger(v.valor) ? v.valor : 0;
       const val = validarCompra({ producto: p, unidades, valor, cuentaId: v.cuentaId || null, fecha: v.fecha });
       const errores = { ...val.errores };
-      const queda = () => estadoProducto(p, [...movsSin(store.datos().movInventario, id), { id: '__n', productoId: p.id, tipo: 'compra', unidades, valor, fecha: v.fecha, createdAt: editado?.createdAt || '9' }]);
-      if (p && val.ok && queda().minUnidades < 0) errores.unidades = 'Ya vendiste más unidades que esas';
+      const demas = movsSin(store.datos().movInventario, id);
+      if (val.ok && faltarian(p, [...demas, { id: '__n', productoId: p.id, tipo: 'compra', unidades, valor, fecha: v.fecha, createdAt: editado?.createdAt || '9' }])) errores.unidades = 'Ya vendiste más unidades que esas';
+      if (editado && editado.productoId !== p?.id && faltarian(store.obtener('productos', editado.productoId), demas)) errores.productoId = 'Ya vendiste unidades de esa compra: no le cambies el producto';
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
       let cuentaId = v.cuentaId || null;
@@ -453,7 +456,7 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
       const campos = { productoId: p.id, tipo: 'compra', unidades, valor, fecha: v.fecha, cuentaId, clienteId: null, prestamoId: null, negocioId: p.negocioId, nota: v.nota || '' };
       if (editado) { await store.actualizar('movInventario', id, campos); toast('Cambios guardados', { tipo: 'ok' }); cerrar(id); return; }
       const m = await store.crear('movInventario', campos);
-      avisoConDeshacer(`¡Compra anotada! Ahora tienes ${unidadesTexto(estadoProducto(p, store.datos().movInventario).unidades)}`, () => store.borrar('movInventario', m.id));
+      avisoConDeshacer(`¡Compra anotada! Ahora tienes ${unidadesTexto(estadoProducto(p, store.datos().movInventario).unidades)}`, () => store.borrar('movInventario', m.id), 'ok', undefined, 'moneda');
       cerrar(m.id);
     });
   });
@@ -461,58 +464,13 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
 
 // ---------- Venta con varios productos (contado, fiado o a cuotas) ----------
 
-/** Escribe la venta (y su préstamo, si lo trae). Si algo falla no queda nada anotado. */
-async function escribirVenta(venta, nota = '') {
-  const hechos = [];
-  // Un borrado que falle no deja sin borrar los demás.
-  const deshacer = async () => {
-    let fallo = null;
-    for (const [col, rid] of [...hechos].reverse()) await store.borrar(col, rid).catch((e) => { fallo = e; });
-    if (fallo) throw fallo;
-  };
-  // Se apunta antes de crear: si falla al guardar, el registro ya quedó en memoria y hay que quitarlo.
-  const crear = (col, campos) => { const id = campos.id || nuevoId(); hechos.push([col, id]); return store.crear(col, { ...campos, id }); };
-  try {
-    if (venta.prestamo) await crear('prestamos', venta.prestamo);
-    for (const mov of venta.movs) await crear('movInventario', { ...mov, nota });
-    if (venta.pago) await crear('pagos', venta.pago);
-  } catch (e) {
-    await deshacer().catch(() => {});
-    throw e;
-  }
-  return { ids: hechos.filter(([col]) => col === 'movInventario').map(([, rid]) => rid), deshacer };
-}
-
-const falloVenta = (error) => ({ ok: false, error, ids: [], deshacer: null });
-const NO_GUARDO = 'No se pudo guardar la venta. No se anotó nada: intenta de nuevo.';
-
-/** Venta de contado: valida existencias y la guarda como una sola venta. lineas = [{ productoId, unidades, valor }]. */
-export async function guardarVentaContado({ lineas, cuentaId, fecha = hoy(), clienteId = null, nota = '' }) {
-  const d = store.datos();
-  const conProducto = (lineas || []).map((l) => ({ producto: store.obtener('productos', l.productoId), unidades: l.unidades, valor: l.valor }));
-  if (conProducto.some((l) => !l.producto || l.producto.deleted)) return falloVenta('Un producto ya no existe');
-  const ls = juntarLineas(conProducto);
-  if (!ls.length) return falloVenta('Elige al menos un producto');
-  if (cuentaId && !d.cuentas.some((c) => c.id === cuentaId && !c.archivada)) return falloVenta('Elige la cuenta donde entró la plata');
-  const val = validarCarrito({ lineas: ls, movs: d.movInventario, modo: 'contado', cuentaId, clienteId, fecha });
-  if (!val.ok) {
-    const [k, msg] = Object.entries(val.errores)[0];
-    const p = ls.find((l) => k.slice(2) === l.producto.id)?.producto;
-    return falloVenta(p ? `${p.nombre}: ${msg}` : msg);
-  }
-  const conCosto = ls.map((l) => ({ ...l, costo: costoVenta(l.producto, d.movInventario, l.unidades, fecha) }));
-  const venta = crearVentaCarrito({ lineas: conCosto, ids: { movIds: conCosto.map(() => nuevoId()) }, modo: 'contado', cuentaId, clienteId, fecha });
-  try { return { ok: true, error: null, ...(await escribirVenta(venta, nota)) }; }
-  catch { return falloVenta(NO_GUARDO); }
-}
-
 export async function abrirVenta({ productoId = null, clienteId = '', id = null } = {}) {
   if (id) return abrirEditarVenta(id);
   if (!(await asegurarCuenta())) return null;
   const d = store.datos();
   const productos = d.productos.filter((p) => !p.archivado).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
   if (!productos.length) { toast('Primero agrega el producto.', { tipo: 'info' }); return abrirFormProducto(); }
-  const aj = store.ajustes();
+  const aj = { ...store.ajustes(), moraDefecto: moraImportar(store.ajustes()) }; // recargo solo si la persona lo escogió: esta ventana no lo muestra
   const cuentas = opcionesCuentas(d);
   const prodIni = productos.find((p) => p.id === productoId) || siguienteProducto(productos, d.movInventario, []);
   const textoProd = (p) => { const u = Math.max(0, estadoProducto(p, d.movInventario).unidades); return p.propio ? `${p.nombre} (sin contar)` : `${p.nombre} (${u})`; };
@@ -757,24 +715,17 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
       const conCosto = ls.map((l) => ({ ...l, costo: costoDe(l.producto, l.unidades) }));
       const nota = v.nota || '';
       const marcados = ls.filter((l) => l.producto.propio && !store.obtener('productos', l.producto.id)?.propio).map((l) => l.producto.id);
-      const marcar = async (propio) => { for (const pid of marcados) await store.actualizar('productos', pid, { propio }); };
-      await marcar(true);
-      const nuevas = [];
-      for (const e of entradas()) nuevas.push((await store.crear('movInventario', e)).id);
-      if (nuevas.length) await pausa(2); // la entrada va antes que la venta
-      const quitar = async () => { for (const id of nuevas) await store.borrar('movInventario', id); await marcar(false); };
-      let venta = null;
-      let hecho;
-      if (m === 'contado') {
-        hecho = await guardarVentaContado({ lineas: ls.map((l) => ({ productoId: l.producto.id, unidades: l.unidades, valor: l.valor })), cuentaId: v.cuentaId || null, fecha: v.fecha, clienteId: clienteId || null, nota });
-      } else {
-        venta = candidato
-          ? { movs: candidato.movs.map((x, i) => ({ ...x, costo: conCosto[i].costo })), prestamo: candidato.prestamo }
-          : crearVentaCarrito({ lineas: conCosto, ids: { movIds: conCosto.map(() => nuevoId()), prestamoId: nuevoId() }, modo: m, cuentaId: null, clienteId, fecha: v.fecha, plan: null, ajustes: aj, fechaCobro: v.fechaCobro || null });
-        if (entrada) venta.pago = crearPago({ prestamoId: venta.prestamo.id, valor: entrada, fecha: v.fecha, cuentaId: v.cuentaEntrada });
-        hecho = await escribirVenta(venta, nota).then((r) => ({ ok: true, ...r }), () => falloVenta(NO_GUARDO));
-      }
-      if (!hecho.ok) { await quitar(); toast(hecho.error, { tipo: 'error', duracion: 5000 }); return; }
+      const loQueTenia = entradas();
+      const venta = candidato
+        ? { movs: candidato.movs.map((x, i) => ({ ...x, costo: conCosto[i].costo })), prestamo: candidato.prestamo }
+        : crearVentaCarrito({ lineas: conCosto, ids: { movIds: conCosto.map(() => nuevoId()), prestamoId: nuevoId() }, modo: m, cuentaId: v.cuentaId || null, clienteId, fecha: v.fecha, plan: null, ajustes: aj, fechaCobro: v.fechaCobro || null });
+      const deshacer = await store.juntos((t) => {
+        for (const pid of marcados) t.actualizar('productos', pid, { propio: true });
+        for (const e of loQueTenia) t.crear('movInventario', e); // antes que la venta
+        if (venta.prestamo) t.crear('prestamos', venta.prestamo);
+        for (const mov of venta.movs) t.crear('movInventario', { ...mov, nota });
+        if (entrada) t.crear('pagos', crearPago({ prestamoId: venta.prestamo.id, valor: entrada, fecha: v.fecha, cuentaId: v.cuentaEntrada }));
+      });
       const valor = conCosto.reduce((s, x) => s + x.valor, 0);
       const ganancia = valor - conCosto.reduce((s, x) => s + x.costo, 0);
       const sinCosto = conCosto.every((x) => !x.costo);
@@ -783,11 +734,11 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
       else if (entrada) texto = `¡Venta anotada! Quedó debiendo ${formatoPesos(valor - entrada)}`;
       else if (m === 'fiado') texto = '¡Venta anotada! Quedó en tu cartera';
       else texto = '¡Venta a cuotas anotada! Quedó en tu cartera';
-      const ref = venta ? { prestamoId: venta.prestamo.id } : { movIds: hecho.ids };
+      const ref = venta.prestamo ? { prestamoId: venta.prestamo.id } : { movIds: venta.movs.map((x) => x.id) };
       const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
-      const enlace = { texto: venta ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
-      avisoConDeshacer(texto, async () => { await hecho.deshacer(); await quitar(); }, 'ok', enlace);
-      cerrar(hecho.ids[0]);
+      const enlace = { texto: venta.prestamo ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
+      avisoConDeshacer(texto, deshacer, 'ok', enlace, 'moneda');
+      cerrar(venta.movs[0].id);
     });
   });
 }
@@ -927,14 +878,12 @@ function verVentaCredito(m) {
           const delAbono = abonos.length ? ` y ${abonos.length === 1 ? 'su abono' : `sus ${abonos.length} abonos`} de ${formatoPesos(totalAbonos)}. La plata ${abonos.length === 1 ? 'del abono sale' : 'de los abonos sale'} de tu cuenta y el producto vuelve al inventario.` : '. El producto vuelve al inventario.';
           if (!(await confirmar({ titulo: abonos.length ? 'Borrar venta y sus abonos' : `Borrar ${palabrasCredito(store.datos()).singular.toLowerCase()}`, mensaje: `Se borran la venta de ${nombres}${delAbono}`, aceptar: 'Borrar', peligro: true }))) return;
           const plan = planBorrarVenta(store.datos(), m.id);
-          for (const gid of plan.pagoIds) await store.borrar('pagos', gid);
-          if (plan.prestamoId) await store.borrar('prestamos', plan.prestamoId);
-          for (const x of plan.movIds) await store.borrar('movInventario', x);
-          borradoConDeshacer('Venta borrada', async () => {
-            for (const x of plan.movIds) await store.actualizar('movInventario', x, { deleted: false });
-            if (plan.prestamoId) await store.actualizar('prestamos', plan.prestamoId, { deleted: false });
-            for (const gid of plan.pagoIds) await store.actualizar('pagos', gid, { deleted: false });
+          const deshacer = await store.juntos((t) => {
+            for (const gid of plan.pagoIds) t.borrar('pagos', gid);
+            if (plan.prestamoId) t.borrar('prestamos', plan.prestamoId);
+            for (const x of plan.movIds) t.borrar('movInventario', x);
           });
+          borradoConDeshacer('Venta borrada', deshacer);
           cerrar();
         });
       },
@@ -949,28 +898,16 @@ const grupoDeVenta = (m) => (m.grupoVenta ? store.datos().movInventario.filter((
 /** Con una sola prenda de una sola clase no hay «parte» que devolver: eso es borrar la venta. */
 const puedeDevolver = (m) => grupoDeVenta(m).length > 1 || m.unidades > 1;
 
-/** Cambia registros y guarda cómo volver atrás. */
-function cambiosConVuelta() {
-  const volver = [];
-  return {
-    async cambiar(col, rid, cambios) {
-      const r = store.obtener(col, rid); // `actualizar` cambia el mismo objeto: se copia antes
-      const antes = Object.fromEntries(Object.keys(cambios).map((k) => [k, k === 'deleted' ? false : r[k]]));
-      volver.push(() => store.actualizar(col, rid, antes));
-      if (cambios.deleted) await store.borrar(col, rid);
-      else await store.actualizar(col, rid, cambios);
-    },
-    async deshacer() { for (const f of [...volver].reverse()) await f(); },
-  };
-}
+/** Saca de los abonos lo que se le devolvió. Devuelve cómo deshacerlo. */
+const reembolsar = (prestamoId, valor) => store.juntos((t) => {
+  for (const { id, cambios } of planReembolso(store.datos(), prestamoId, valor)) { if (cambios.deleted) t.borrar('pagos', id); else t.actualizar('pagos', id, cambios); }
+});
 
 /** «Ya se los devolví»: lo abonado de más sale de los abonos, igual que al responder que sí en «Devolvió». */
 export async function devolverSobrante(prestamoId) {
   const valor = porDevolver(store.datos(), prestamoId, hoy());
   if (!valor) return;
-  const { cambiar, deshacer } = cambiosConVuelta();
-  for (const r of planReembolso(store.datos(), prestamoId, valor)) await cambiar('pagos', r.id, r.cambios);
-  avisoConDeshacer(`Anotado: le devolviste ${formatoPesos(valor)}`, deshacer);
+  avisoConDeshacer(`Anotado: le devolviste ${formatoPesos(valor)}`, await reembolsar(prestamoId, valor), 'ok', undefined, 'moneda');
 }
 
 async function abrirDevolucion(movId) {
@@ -1015,9 +952,11 @@ async function abrirDevolucion(movId) {
       if (!plan) { mostrarErroresSeguro(form, { unidades: 'Revisa cuántas unidades' }); return; }
       const mov = store.obtener('movInventario', id);
       const prestamoId = mov.prestamoId;
-      const { cambiar, deshacer } = cambiosConVuelta();
-      await cambiar('movInventario', id, plan.mov);
-      if (plan.prestamo) await cambiar('prestamos', prestamoId, plan.prestamo);
+      let devolvi;
+      const deshacer = await store.juntos((t) => {
+        if (plan.mov.deleted) t.borrar('movInventario', id); else t.actualizar('movInventario', id, plan.mov);
+        if (plan.prestamo) t.actualizar('prestamos', prestamoId, plan.prestamo);
+      });
       cerrar(id);
       let texto = plan.prestamo ? `Devolución anotada. La deuda bajó ${formatoPesos(plan.baja)}` : `Devolución anotada: salieron ${formatoPesos(plan.devuelto)}`;
       if (plan.sobra > 0) {
@@ -1025,10 +964,10 @@ async function abrirDevolucion(movId) {
         const reembolso = planReembolso(store.datos(), prestamoId, plan.sobra);
         const cuentas = [...new Set(reembolso.map((r) => store.obtener('cuentas', r.cuentaId)?.nombre).filter(Boolean))].join(' y ');
         const si = await confirmar({ titulo: `Devuélvele ${formatoPesos(plan.sobra)}`, mensaje: `Ya te abonó más de lo que queda la venta (${formatoPesos(plan.total)}). ¿Ya le devolviste los ${formatoPesos(plan.sobra)}?${cuentas ? ` Se descuentan de ${cuentas}.` : ''}`, aceptar: 'Sí, ya se los devolví', cancelar: 'Todavía no' });
-        if (si) for (const r of reembolso) await cambiar('pagos', r.id, r.cambios);
+        if (si) devolvi = await reembolsar(prestamoId, plan.sobra);
         else texto += `. Te falta devolverle ${formatoPesos(plan.sobra)}`;
       }
-      avisoConDeshacer(texto, deshacer);
+      avisoConDeshacer(texto, () => store.juntos((t) => { devolvi?.(t); deshacer(t); }));
     });
   });
 }
@@ -1052,7 +991,7 @@ export async function abrirAjuste(productoId) {
     alEnviar(form, async (v) => {
       const real = entero(v.real);
       if (real === null || real < 0) { mostrarErroresSeguro(form, { real: 'Escribe cuántas unidades hay (0 o más)' }); return; }
-      const dif = real - est.unidades;
+      const dif = real - estadoProducto(p, store.datos().movInventario).unidades; // las de ahora: otro celular pudo vender mientras se contaba
       if (dif === 0) { toast('No hay diferencia', { tipo: 'info' }); cerrar(null); return; }
       const m = await store.crear('movInventario', { productoId, tipo: 'ajuste', unidades: dif, valor: 0, fecha: hoy(), cuentaId: null, clienteId: null, prestamoId: null, negocioId: p.negocioId, nota: v.nota || '' });
       toast('Ajuste guardado', { tipo: 'ok' });
@@ -1068,9 +1007,10 @@ export async function abrirEditarMov(id) {
   if (!m) { toast('No encontramos ese movimiento', { tipo: 'error' }); return null; }
   if (m.tipo === 'compra') return abrirCompra({ id });
   if (m.tipo === 'venta') return abrirVenta({ id });
+  if (faltarian(store.obtener('productos', m.productoId), movsSin(store.datos().movInventario, id))) { toast('Ya vendiste esas unidades: no se puede borrar el ajuste.', { tipo: 'error' }); return null; }
   if (await confirmar({ titulo: 'Ajuste de inventario', mensaje: `Ajuste de ${m.unidades > 0 ? '+' : ''}${m.unidades} unidades${m.nota ? ` (${m.nota})` : ''}. ¿Borrarlo?`, aceptar: 'Borrar', peligro: true })) {
     await store.borrar('movInventario', id);
-    toast('Ajuste borrado', { tipo: 'info' });
+    borradoConDeshacer('Ajuste borrado', () => store.actualizar('movInventario', id, { deleted: false }));
   }
   return null;
 }

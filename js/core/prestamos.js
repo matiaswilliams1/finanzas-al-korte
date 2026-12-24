@@ -134,10 +134,23 @@ function fechasMora(p, cierre, hasta) {
   return out;
 }
 
+// Los pagos de cada préstamo se agrupan una sola vez por lista, no se recorren todos en cada préstamo.
+const indices = new WeakMap();
+export function pagosDe(pagos, prestamoId) {
+  if (!pagos) return [];
+  let x = indices.get(pagos);
+  if (!x || x.largo !== pagos.length) {
+    x = { largo: pagos.length, por: new Map() };
+    for (const g of pagos) { const l = x.por.get(g.prestamoId); if (l) l.push(g); else x.por.set(g.prestamoId, [g]); }
+    indices.set(pagos, x);
+  }
+  return activos(x.por.get(prestamoId));
+}
+
 export function estadoPrestamo(p, pagos, hoy) {
   const cerradoManual = p.estado && p.estado !== 'activo';
   const hoyEf = cerradoManual && p.fechaEstado && p.fechaEstado < hoy ? p.fechaEstado : hoy;
-  const todos = activos(pagos).filter((x) => x.prestamoId === p.id);
+  const todos = pagosDe(pagos, p.id);
   const eventos = todos
     .filter((x) => (x.tipo === 'pago' || x.tipo === 'descuento') && x.fecha <= hoyEf)
     .sort((a, b) => compararFechas(a.fecha, b.fecha) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
@@ -242,7 +255,7 @@ export function cobrosDeHoy(datos, hoy) {
   for (const prestamo of activos(datos.prestamos)) {
     // X2: renovado o perdido solo sale si hoy entró plata suya (para «Cobrado hoy»).
     const cerrado = prestamo.estado !== 'activo';
-    if (cerrado && !activos(datos.pagos).some((x) => x.prestamoId === prestamo.id && x.tipo === 'pago' && x.fecha === hoy)) continue;
+    if (cerrado && !pagosDe(datos.pagos, prestamo.id).some((x) => x.tipo === 'pago' && x.fecha === hoy)) continue;
     const est = estadoPrestamo(prestamo, datos.pagos, hoy);
     const porCobrar = !cerrado && est.saldo > 0 && (est.vencido > 0 || est.estado === 'en-mora' || (est.cuotaHoy && est.cuotaHoy.faltante > 0));
     if (!porCobrar && !est.marcaHoy) continue;
@@ -498,7 +511,7 @@ export const hayCuotasPorCobrar = (datos, hoy) => (datos.prestamos || []).some((
 
 /** Lo abonado por encima del total (y de la mora) de la venta. */
 export function pagadoDeMas(datos, p, hoy) {
-  const suyos = (datos.pagos || []).filter((g) => g && !g.deleted && g.prestamoId === p.id);
+  const suyos = pagosDe(datos.pagos, p.id);
   const suma = (tipo) => suyos.filter((g) => g.tipo === tipo).reduce((s, g) => s + g.valor, 0);
   // Un pago anotado hoy con fecha vieja pudo incluir la mora que se debía al anotarlo: esa mora se cobró, no sobra.
   const alAnotar = suyos.map((g) => { const dia = g.createdAt ? hoyDe(new Date(g.createdAt)) : g.fecha; return dia > g.fecha ? { ...g, fecha: dia } : g; });

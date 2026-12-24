@@ -5,20 +5,22 @@ export function nombreBase(perfil) {
 
 const ESPERA_MS = 8000;
 
-export function abrir(perfil) {
+/** `existente`: si ya no está (otra pestaña la pasó a una cuenta), falla en vez de crear una vacía donde nadie mira. */
+export function abrir(perfil, { existente = false } = {}) {
   return new Promise((ok, mal) => {
     let cerrado = false;
     const bloqueada = (m) => { if (cerrado) return; cerrado = true; clearTimeout(reloj); const e = new Error(m); e.name = 'BaseBloqueada'; mal(e); };
     const reloj = setTimeout(() => bloqueada('El almacenamiento no respondió: ¿está abierta en otra pestaña?'), ESPERA_MS);
     const r = indexedDB.open(nombreBase(perfil), 2); // 2: la primera versión de la app no tenía «fotos»
-    r.onupgradeneeded = () => {
+    r.onupgradeneeded = (ev) => {
+      if (existente && !ev.oldVersion) { r.transaction.abort(); return; }
       for (const a of ['kv', 'fotos']) if (!r.result.objectStoreNames.contains(a)) r.result.createObjectStore(a);
     };
     r.onsuccess = () => {
       const db = r.result;
       if (cerrado) { db.close(); return; } // llegó tarde: ya avisamos
       cerrado = true; clearTimeout(reloj);
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => { db.mudada = true; db.close(); }; // otra pestaña pasó estos datos a una cuenta: aquí ya no se guarda
       ok(db);
     };
     r.onerror = () => { if (cerrado) return; cerrado = true; clearTimeout(reloj); mal(r.error || new Error('No se pudo abrir el almacenamiento del celular o computador')); };
@@ -76,6 +78,7 @@ export function quitar(db, almacen, clave) {
 export function borrarBase(db, perfil) {
   db?.close();
   return new Promise((ok, mal) => {
+    setTimeout(ok, 2000); // una pestaña dormida que la tenga abierta puede no contestar: se borra cuando despierte
     const r = indexedDB.deleteDatabase(nombreBase(perfil));
     r.onsuccess = () => ok();
     r.onerror = () => mal(r.error);

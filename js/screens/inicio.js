@@ -10,7 +10,7 @@ import { capitalTotal, saldosCuentas } from '../core/capital.js';
 import { quienMeDebe, clientesEnRuta, ordenarPorRuta, enlaceMapa } from '../core/clientes.js';
 import { textoPromesa } from '../core/promesa.js';
 import { todosLosMovimientos } from '../core/movimientos.js';
-import { estadoPrestamo, cuotasQueDebe } from '../core/prestamos.js';
+import { estadoPrestamo, cuotasQueDebe, pagosDe } from '../core/prestamos.js';
 import { valorInventario } from '../core/inventario.js';
 import { abrirFormCuenta, iniciales, avatarCuenta } from './cuentas.js';
 import { abrirCierre } from './cierre.js';
@@ -38,7 +38,8 @@ export function filasCapital(datos, hoyF) {
 // Lo que entró hoy en abonos: de todos o de un solo cliente.
 export function abonosDeHoy(datos, hoyF, clienteId = null) {
   const suyos = new Set(datos.prestamos.filter((p) => !p.deleted && (!clienteId || p.clienteId === clienteId)).map((p) => p.id));
-  return datos.pagos.filter((g) => !g.deleted && g.tipo === 'pago' && g.fecha === hoyF && suyos.has(g.prestamoId)).reduce((s, g) => s + g.valor, 0);
+  const lista = clienteId ? [...suyos].flatMap((id) => pagosDe(datos.pagos, id)) : datos.pagos;
+  return lista.filter((g) => !g.deleted && g.tipo === 'pago' && g.fecha === hoyF && suyos.has(g.prestamoId)).reduce((s, g) => s + g.valor, 0);
 }
 
 // Lo que se le puede cobrar hoy: lo vencido más la cuota de hoy, sin contar a quien ya dijo que no (salvo `conNo`).
@@ -100,15 +101,14 @@ function tarjetaCapital(d, h) {
   const { total, filas } = filasCapital(d, h);
   const fila = ({ cuenta, nombre, valor }) => {
     const falta = cuenta?.saldoPorPoner && valor <= 0;
-    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono('clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
+    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono('clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor" style="--letras:${(falta ? 'Falta poner ›' : $p(valor)).length}">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
     return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<button type="button" class="capital__fila" data-accion="cartera">${dentro}</button>`;
   };
   return html`<section class="capital" aria-label="Capital General">
-    <p class="capital__rotulo">Capital General</p>
-    <div class="capital__caja"><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p></div>
+    <div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p>
+      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}</div>
     <div class="capital__filas">${filas.map(fila)}</div>
-    ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}
-    ${filas.length > 1 ? boton('Cuadrar caja', { bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
+    ${filas.length > 1 ? boton('Cuadrar caja', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
   </section>`;
 }
 

@@ -25,7 +25,7 @@ export function queTrae(copia, hoyF = hoy()) {
     [vivos('prestamos').filter((p) => p.estado === 'activo').length, 'deuda', 'deudas'],
     [vivos('productos').length, 'producto', 'productos'],
   ].filter(([n]) => n).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`);
-  const cosas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+  const cosas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : partes[0];
   const t = new Date(copia.actualizado || NaN);
   return `Copia${Number.isNaN(t.getTime()) ? '' : ` del ${formatoFecha(hoy(t), hoyF)}`}${cosas ? `: ${cosas}` : ''}`;
 }
@@ -65,7 +65,7 @@ async function preguntarComoCargar({ cambios, fotos }, que) {
 export async function recuperar(archivo) {
   let copia, comparada;
   try { copia = JSON.parse(await archivo.text()); } catch { toast('No se pudo leer: está dañado o no es una copia. No se cambió nada', { tipo: 'error', duracion: 8000 }); return false; }
-  try { comparada = store.compararCopia(copia); } catch (e) { toast(e.message, { tipo: 'error', duracion: 8000 }); return false; }
+  try { comparada = store.compararCopia(copia); } catch (e) { toast(e instanceof TypeError ? 'Esa copia está dañada. No se cambió nada: usa otra copia' : e.message, { tipo: 'error', duracion: 8000 }); return false; }
   const que = queTrae(copia);
   // Aparato nuevo o recién «Borrar todo»: la persona quiere la copia completa, no hay nada que preguntar ni que guardar antes.
   const modo = !comparada.traeViejo ? 'agregar' : comparada.vacia ? 'todo' : await preguntarComoCargar(comparada, que);

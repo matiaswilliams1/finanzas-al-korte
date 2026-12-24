@@ -110,12 +110,15 @@ export const irPestana = (nombre) => enTurno(async () => {
 });
 
 // Con el dedo puesto no se repinta: el botón tocado se cambiaría por otro antes de soltarlo y el toque se perdería.
-let dedo = 0, luego = null;
+// Tampoco mientras se escribe en un campo ni con la cámara abierta.
+let dedo = 0, camara = false, luego = null;
+const aMedias = () => [...document.querySelectorAll('#vista input[name]')].filter((i) => i.type !== 'search' && i.value !== i.defaultValue);
 const soltar = (ms) => { const este = dedo; setTimeout(() => { if (dedo !== este) return; dedo = 0; if (luego) repintar(); }, ms); };
 export function repintar() {
   clearTimeout(luego); luego = null;
   const falta = dedo + 3000 - Date.now(); // por si no avisa que lo levantó
   if (falta > 0) luego = setTimeout(repintar, falta);
+  else if (camara || aMedias().includes(document.activeElement)) luego = setTimeout(repintar, 1000);
   else if (defActual?.vivo) pintar(true);
 }
 
@@ -173,6 +176,7 @@ async function pintar(esRepintado = false) {
     reabrir(cont, desplegables(raiz).filter(([, d]) => d.open).map(([k]) => k));
     const foco = document.activeElement, cursor = foco?.type === 'search' && raiz.contains(foco) ? foco.selectionEnd : null;
     const y = window.scrollY; // el de ahora: pudo bajar mientras se armaba
+    for (const i of aMedias()) { const n = cont.querySelector(`[name="${i.name}"]`); if (n) n.value = i.value; }
     raiz.replaceChildren(cont);
     cont.hidden = false;
     window.scrollTo(0, y);
@@ -199,7 +203,8 @@ function mensajeError() {
 export function iniciarRouter({ inicial = 'inicio' } = {}) {
   rutaInicial = inicial;
   history.scrollRestoration = 'manual'; // la altura la repone pintar()
-  document.addEventListener('pointerdown', () => { dedo = Date.now(); }, true);
+  document.addEventListener('pointerdown', () => { dedo = Date.now(); camara = false; }, true);
+  for (const e of ['click', 'change', 'cancel']) document.addEventListener(e, (ev) => { if (ev.target.type === 'file') camara = e === 'click'; }, true);
   for (const [e, ms] of [['click', 0], ['pointercancel', 0], ['pointerup', 400]]) document.addEventListener(e, () => soltar(ms), true); // en iPhone el clic puede llegar un rato después de levantar el dedo
   document.addEventListener('click', (ev) => { // los enlaces también esperan su turno
     const a = ev.target instanceof Element ? ev.target.closest('a[href^="#/"]') : null;

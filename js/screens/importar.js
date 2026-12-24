@@ -13,7 +13,7 @@ import { saldoCuenta } from '../core/capital.js';
 // El texto pegado sigue ahí al volver atrás, salir o recargar, hasta que se guarde.
 let enMemoria = ''; // si el aparato no deja guardar
 const textoGuardado = () => { try { return sessionStorage.getItem('finanzas-al-korte.lista') ?? enMemoria; } catch { return enMemoria; } };
-const guardarTexto = (t) => { enMemoria = t; try { if (t) sessionStorage.setItem('finanzas-al-korte.lista', t); else sessionStorage.removeItem('finanzas-al-korte.lista'); } catch { /* queda en memoria */ } };
+export const guardarTexto = (t) => { enMemoria = t; try { if (t) sessionStorage.setItem('finanzas-al-korte.lista', t); else sessionStorage.removeItem('finanzas-al-korte.lista'); } catch { /* queda en memoria */ } };
 const leerLista = (texto) => { try { return analizarNota(texto, { hoy: hoy() }); } catch { return null; } };
 
 registrarPantalla('importar', {
@@ -244,26 +244,27 @@ async function guardar(raiz, res, btn) {
   const mapa = new Map(d.clientes.map((c) => [normalizarNombre(c.nombre), c.id]));
   let nCuentas = 0; let nClientes = 0; let nPrestamos = 0;
   try {
-    for (const c of filasC) {
+    await store.juntos((t) => { for (const c of filasC) {
       const vacia = store.datos().cuentas.find((x) => x.saldoPorPoner && normalizarNombre(x.nombre) === normalizarNombre(c.nombre));
-      if (vacia) await store.actualizar('cuentas', vacia.id, { saldoInicial: anotar.saldoInicialPara(c.saldo, saldoCuenta(store.datos(), vacia.id), vacia.saldoInicial), saldoPorPoner: false });
-      else await store.crear('cuentas', cuentaDesdeFila({ ...c, saldo: c.saldo }));
+      if (vacia) t.actualizar('cuentas', vacia.id, { saldoInicial: anotar.saldoInicialPara(c.saldo, saldoCuenta(store.datos(), vacia.id), vacia.saldoInicial), saldoPorPoner: false });
+      else t.crear('cuentas', cuentaDesdeFila({ ...c, saldo: c.saldo }));
       nCuentas++;
     }
     for (const f of filasP) {
       const clave = normalizarNombre(f.nombre);
       let clienteId = mapa.get(clave);
       if (!clienteId) {
-        const c = await store.crear('clientes', { nombre: f.nombre, telefono: f.base.telefono || '', cedula: '', direccion: '', fiador: null, notas: '', calificacion: null });
+        const c = t.crear('clientes', { nombre: f.nombre, telefono: f.base.telefono || '', cedula: '', direccion: '', fiador: null, notas: '', calificacion: null });
         clienteId = c.id; mapa.set(clave, clienteId); nClientes++;
       }
       const fila = { ...f.base, nombreCliente: f.nombre, saldo: f.saldo, frecuencia: f.frecuencia, cuota: f.cuota, fechaProxima: f.fechaProxima, entregado: f.entregado };
-      await store.crear('prestamos', prestamoDesdeFila(fila, { hoy: hoyF, clienteId, ajustes }, extra));
+      t.crear('prestamos', prestamoDesdeFila(fila, { hoy: hoyF, clienteId, ajustes }, extra));
       nPrestamos++;
-    }
+    } });
   } catch (e) {
+    console.error('Lista:', e?.message);
     btn.disabled = false;
-    toast(`Se guardó solo una parte (${nCuentas} cuentas, ${nPrestamos} préstamos). Revisa antes de repetir para no duplicar.`, { tipo: 'error', duracion: 7000 });
+    toast('No se pudo guardar y no se cambió nada. Intenta de nuevo', { tipo: 'error', duracion: 7000 });
     return;
   }
   guardarTexto('');

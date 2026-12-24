@@ -1,6 +1,6 @@
 // Saldos de cuentas, cartera, patrimonio neto y flujos de caja. Módulo puro.
 // No importa motores de otras piezas: lee los campos del esquema.
-import { estadoPrestamo, pagadoDeMas } from './prestamos.js';
+import { estadoPrestamo, pagadoDeMas, pagosDe } from './prestamos.js';
 import { hoy as hoyBogota } from './fechas.js';
 import { opcionesPago } from './anotar.js';
 
@@ -11,8 +11,10 @@ const por = (lista, id) => vivos(lista).find((x) => x.id === id);
 export function entradas(datos) {
   const cuentas = vivos(datos.cuentas), clientes = vivos(datos.clientes), cats = vivos(datos.categorias);
   const nombreCuenta = (id) => (cuentas.find((c) => c.id === id) || {}).nombre || 'otra cuenta';
-  const nombreCliente = (id) => (clientes.find((c) => c.id === id) || {}).nombre || 'cliente';
-  const nombreProducto = (id) => (por(datos.productos, id) || {}).nombre || 'producto';
+  const porId = (l) => new Map(vivos(l).reverse().map((x) => [x.id, x])); // al revés: gana el primero, como find
+  const cli = porId(clientes), pres = porId(datos.prestamos), prods = porId(datos.productos);
+  const nombreCliente = (id) => (cli.get(id) || {}).nombre || 'cliente';
+  const nombreProducto = (id) => (prods.get(id) || {}).nombre || 'producto';
   const out = [];
   const poner = (cuentaId, fecha, valor, titulo, detalle, col, id, c, transferencia = false, negocioId = 'neg-personal', yaEnSaldo = false) => {
     if (cuentaId) out.push({ cuentaId, fecha, valor, titulo, detalle: [detalle, yaEnSaldo ? 'ya estaba en tu saldo' : ''].filter(Boolean).join(' · '), ref: { col, id }, c: c || '', transferencia, negocioId: negocioId || 'neg-personal', yaEnSaldo });
@@ -34,12 +36,12 @@ export function entradas(datos) {
   }
   for (const g of vivos(datos.pagos)) {
     if (g.tipo !== 'pago') continue;
-    const p = por(datos.prestamos, g.prestamoId);
+    const p = pres.get(g.prestamoId);
     poner(g.cuentaId, g.fecha, g.valor, `Abono de ${nombreCliente(p && p.clienteId)}`, g.nota, 'pagos', g.id, g.createdAt, false, (p && p.negocioId) || 'neg-prestamos');
   }
 
   // v2: inventario, servicios, comisiones, deudas y tarjetas.
-  const negProd = (m) => m.negocioId || (por(datos.productos, m.productoId) || {}).negocioId || 'neg-personal';
+  const negProd = (m) => m.negocioId || (prods.get(m.productoId) || {}).negocioId || 'neg-personal';
   for (const m of vivos(datos.movInventario)) {
     if (m.tipo === 'compra') poner(m.cuentaId, m.fecha, -m.valor, `Compra · ${nombreProducto(m.productoId)}`, m.nota, 'movInventario', m.id, m.createdAt, false, negProd(m));
     else if (m.tipo === 'venta') poner(m.cuentaId, m.fecha, m.valor, `Venta · ${nombreProducto(m.productoId)}`, m.nota, 'movInventario', m.id, m.createdAt, false, negProd(m));
@@ -154,7 +156,7 @@ export function capitalSinVolver(p, datos, hoy) {
 // Ganancia de cada pago: la mora cuenta entera y el resto se reparte en proporción a lo que falta de ganancia y de total.
 // Así al terminar la suma es exacta (todo lo recibido − lo entregado) y un perdón no cambia los meses ya contados.
 function repartoGanancia(p, datos) {
-  const pagos = vivos(datos.pagos).filter((g) => g.prestamoId === p.id);
+  const pagos = pagosDe(datos.pagos, p.id);
   const viejo = p.renovadoDe ? vivos(datos.prestamos).find((x) => x.id === p.renovadoDe) : null;
   // El saldo que viene de una renovación no es plata nueva: solo cuenta lo que del anterior no había vuelto.
   const capital = (p.entregado || 0) + (viejo && !viejo.porCompletar ? sinRecuperar(viejo, datos, '9999-12-31') : p.arrastre || 0);

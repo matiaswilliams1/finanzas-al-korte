@@ -105,7 +105,10 @@ export function abrirEnviar(clienteId, mensajes) {
       principal.addEventListener('click', async () => {
         if (!tomarCelular()) return;
         const { archivo, png, compartir } = listo;
-        const bajar = (aviso) => { descargarArchivo(archivo.name, archivo, archivo.type); toast(aviso, { tipo: 'error', duracion: 8000 }); };
+        const bajar = async (que) => {
+          const r = await descargarArchivo(archivo.name, archivo, archivo.type);
+          if (r !== 'compartir') toast(r ? `${que}: la imagen quedó en Descargas. Adjúntala en el chat.` : `${que}. Toca otra vez o usa «Solo el texto».`, { tipo: 'error', duracion: 8000 });
+        };
         principal.disabled = true;
         try {
           if (compartir) {
@@ -114,11 +117,11 @@ export function abrirEnviar(clienteId, mensajes) {
           } else {
             const chat = enlaceWhatsAppLibre(telefono, m.texto);
             try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })]); }
-            catch { bajar('No se pudo copiar: la imagen quedó en Descargas. Adjúntala en el chat.'); }
+            catch { bajar('No se pudo copiar'); }
             window.open(chat, '_blank', 'noopener');
           }
         } catch (e) {
-          if (e?.name !== 'AbortError') bajar('No se pudo compartir: la imagen quedó en Descargas. Adjúntala en el chat.');
+          if (e?.name !== 'AbortError') bajar('No se pudo compartir');
         }
         principal.disabled = !listo;
       });

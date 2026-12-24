@@ -166,8 +166,8 @@ export function fechaDeCobro(est, hoyF) {
 
 /** W25: ids de fotos vivas cuyo cliente ya no existe (borrado). `esperando` = clientes recién borrados que aún se pueden deshacer. */
 export function fotosHuerfanas(datos, esperando = []) {
-  const vivos = new Set((datos.clientes || []).map((c) => c.id));
-  return (datos.fotos || []).filter((f) => f.clienteId && !vivos.has(f.clienteId) && !esperando.includes(f.clienteId)).map((f) => f.id);
+  const vivos = new Set([...(datos.clientes || []), ...(datos.productos || [])].map((c) => c.id));
+  return (datos.fotos || []).filter((f) => { const de = f.clienteId || f.productoId; return de && !vivos.has(de) && !esperando.includes(de); }).map((f) => f.id);
 }
 
 // ---------- Mi ruta: orden propio de los clientes (ajustes.rutaOrden) ----------

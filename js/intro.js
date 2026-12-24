@@ -1,3 +1,14 @@
+// Si a la app no le llega un archivo (mala señal la primera vez), no alcanza ni a arrancar: sin esto quedaría la pantalla en blanco.
+addEventListener('error', (e) => {
+  if (e.target.type !== 'module') return;
+  document.body.classList.add('sin-shell');
+  const vista = document.getElementById('vista');
+  vista.innerHTML = `<div class="pantalla"><div class="vacia"><div class="vacia__titulo">No pudimos abrir Finanzas al Korte</div>
+    <p class="vacia__texto">No terminó de cargar. Revisa la señal y vuelve a intentar en un minuto.</p><p class="vacia__texto">Tus datos no se tocaron.</p>
+    <button type="button" class="btn btn--primario">Volver a intentar</button></div></div>`;
+  vista.querySelector('.btn').addEventListener('click', () => location.reload());
+}, true);
+
 // Animación de entrada (los movimientos están en css/intro.css). Sale al abrir la app; no cuando se recarga (al entrar o al
 // actualizar) ni al volver a ella, ni si el aparato pide menos movimiento. Un toque la termina.
 (() => {

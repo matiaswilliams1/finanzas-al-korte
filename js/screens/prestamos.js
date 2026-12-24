@@ -216,24 +216,16 @@ function renderDetalle(cont, { id } = {}) {
         return;
       }
       if (!(await confirmar({ titulo: esVenta ? `Borrar ${p.fiado ? 'fiado' : tituloVenta.toLowerCase()}` : 'Borrar préstamo', mensaje: mensajeBorrar(), aceptar: 'Borrar', peligro: true }))) return;
-      const antes = viejo ? { estado: viejo.estado, fechaEstado: viejo.fechaEstado, renovadoEn: viejo.renovadoEn } : null;
-      // Todo o nada: se piden juntos (sin await entre uno y otro) para que la primera escritura ya los lleve todos.
-      await Promise.all([
-        store.borrar('prestamos', id),
-        ...pagos.map((x) => store.borrar('pagos', x.id)),
-        ...movsVenta.map((m) => store.borrar('movInventario', m.id)),
-        viejo && store.actualizar('prestamos', viejo.id, { estado: 'activo', fechaEstado: null, renovadoEn: null }),
-      ]);
       // X57: «Deshacer» devuelve el préstamo, sus pagos, la mercancía y deja el anterior como renovado.
-      const viejoId = viejo?.id;
+      const deshacer = await store.juntos((t) => {
+        t.borrar('prestamos', id);
+        for (const x of pagos) t.borrar('pagos', x.id);
+        for (const m of movsVenta) t.borrar('movInventario', m.id);
+        if (viejo) t.actualizar('prestamos', viejo.id, { estado: 'activo', fechaEstado: null, renovadoEn: null });
+      });
       toast(esVenta ? 'Borrado' : 'Préstamo borrado', { tipo: 'info', duracion: 8000, accion: { texto: 'Deshacer', alTocar: async () => {
         try {
-          await Promise.all([
-            store.actualizar('prestamos', id, { deleted: false }),
-            ...pagos.map((x) => store.actualizar('pagos', x.id, { deleted: false })),
-            ...movsVenta.map((m) => store.actualizar('movInventario', m.id, { deleted: false })),
-            antes && store.actualizar('prestamos', viejoId, antes),
-          ]);
+          await deshacer();
           toast('Listo, se deshizo', { tipo: 'ok' });
         } catch (e) { toast('No se pudo deshacer', { tipo: 'error' }); }
       } } });

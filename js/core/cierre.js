@@ -65,8 +65,9 @@ export function planCierre(datos, hoy, conteos) {
 }
 
 // Lo que un cierre anterior de hoy anotó por cada cuenta: Map cuentaId → { mov, que }.
+// Lo que la persona corrigió después (otra cuenta, otro valor) ya es suyo: contar otra vez no lo toca.
 export function anotadoAlCerrar(datos, cierre) {
-  const movs = new Map(vivos(datos.movimientos).map((m) => [m.id, m]));
+  const movs = new Map(vivos(datos.movimientos).filter((m) => m.updatedAt === m.createdAt).map((m) => [m.id, m]));
   return new Map((cierre?.cuentas || []).filter((c) => movs.has(c.movimientoId)).map((c) => [c.cuentaId, { mov: movs.get(c.movimientoId), que: c.que }]));
 }
 

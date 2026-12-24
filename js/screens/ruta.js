@@ -8,7 +8,7 @@ export async function abrirOrdenarRuta() {
   let lista = clientesEnRuta(store.datos(), hoy());
   const antes = store.ajustes().rutaOrden || [];
   let cambio = false, quitar = false, movido = null;
-  const filas = () => html`${lista.map((c, i) => html`<div class="rt-puesto${c.id === movido ? ' rt-puesto--movido' : ''}">
+  const filas = (de = 0, a = lista.length) => html`${lista.slice(de, a).map((c, k) => [c, de + k]).map(([c, i]) => html`<div class="rt-puesto${c.id === movido ? ' rt-puesto--movido' : ''}">
     <div class="rt-nombre"><strong>${i + 1}. ${c.nombre}</strong>${c.barrio ? html`<span class="texto-3">${c.barrio}</span>` : ''}</div>
     <select class="campo__control rt-lugar" data-lugar="${i}" aria-label="Poner a ${c.nombre} en el lugar">${lista.map((_, n) => html`<option value="${n}"${n === i ? crudo(' selected') : ''}>Lugar ${n + 1}</option>`)}</select>
     <button type="button" class="btn btn--secundario rt-flecha" data-sube="${i}" aria-label="Subir a ${c.nombre}"${i === 0 ? crudo(' disabled') : ''}>↑</button>
@@ -31,8 +31,12 @@ export async function abrirOrdenarRuta() {
         const alto = (i) => puestos.children[i].getBoundingClientRect().top;
         const y = desde === undefined ? null : alto(desde);
         lista = nueva; cambio = true; movido = nueva[hasta]?.id; // queda resaltado: arriba del todo sí cambia de sitio
-        montar(puestos, filas());
-        if (y === null) return;
+        if (y === null) { montar(puestos, filas()); return; }
+        // Solo las filas entre un lugar y el otro: rehacer cientos por cada toque deja la pantalla pegada.
+        const de = Math.min(desde, hasta), nuevas = document.createElement('div');
+        puestos.querySelector('.rt-puesto--movido')?.classList.remove('rt-puesto--movido');
+        montar(nuevas, filas(de, Math.max(desde, hasta) + 1));
+        [...nuevas.children].forEach((f, k) => puestos.children[de + k].replaceWith(f));
         cuerpo.scrollTop += alto(hasta) - y;
         const fila = puestos.children[hasta];
         (fila.querySelector(`${control}:not([disabled])`) || fila.querySelector('button:not([disabled])'))?.focus({ preventScroll: true });

@@ -1,6 +1,7 @@
 // Ayudantes de interfaz. Todo texto del usuario pasa por html`` (escapa).
 import { revisarPesos, formatoMiles, formatoPesos, formatearEnVivo } from '../core/dinero.js';
 import { retroceder, enTurno, reemplazar, alCambiarRuta } from './router.js';
+import { despertar, sonar } from './sonido.js';
 
 // ---------- Seguridad ----------
 class HtmlSeguro {
@@ -59,7 +60,7 @@ const A = (attrs) => new HtmlSeguro(atr(attrs));
 export const $ = (sel, raiz = document) => raiz.querySelector(sel);
 export const $$ = (sel, raiz = document) => Array.from(raiz.querySelectorAll(sel));
 
-export const recargar = () => location.reload();
+export const recargar = () => enTurno(() => location.reload()); // en iPhone, un «atrás» en camino anularía la recarga
 
 export function delegar(raiz, evento, selector, fn) {
   const manejador = (ev) => {
@@ -106,16 +107,24 @@ document.addEventListener('click', (ev) => {
   ev.preventDefault(); ev.stopImmediatePropagation();
 }, true);
 
+// ---------- Sonido ----------
+// Los toques no suenan: solo dejan listo el audio (el iPhone lo exige dentro del toque). Suena lo que pide `toast`.
+document.addEventListener('click', () => {
+  despertar();
+  if (tocado) tocado.t = Date.now(); // crear el audio tarda: no le puede gastar tiempo al freno de doble toque
+}, true);
+
 let ultimoAviso = null;
 // Al correr la lista con el dedo se quita: si no, taparía los botones de otra persona y «Deshacer» quedaría donde iba «Abonó».
 let desde = null;
 document.addEventListener('touchstart', () => { desde = null; }, { passive: true, capture: true });
 document.addEventListener('touchmove', () => { desde ??= window.scrollY; }, { passive: true, capture: true });
 window.addEventListener('scroll', () => { if (desde !== null && Math.abs(window.scrollY - desde) > 80) ultimoAviso?.quitar(); }, { passive: true });
-export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace, fijo = false } = {}) {
+export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace, fijo = false, suena } = {}) {
   // Uno solo a la vez: el nuevo reemplaza al viejo, salvo que el viejo (recién salido) traiga «Deshacer» y el nuevo no traiga botón.
   const u = ultimoAviso;
   if (u && !accion && Date.now() - u.t < 1000 && u.nodo.isConnected !== false && (u.fijo || (u.deshacer && tipo !== 'error' && u.nodo.querySelector?.('.toast__accion') !== null))) return;
+  sonar(tipo === 'error' || tipo === 'fin' ? tipo : suena);
   const t = document.createElement('div');
   t.className = `toast toast--${tipo}`;
   t.setAttribute('role', tipo === 'error' ? 'alert' : 'status');
@@ -133,7 +142,10 @@ export function toast(mensaje, { tipo = 'info', duracion = 3000, accion, enlace,
     const b = document.createElement('button');
     b.type = 'button'; b.className = clase; b.textContent = texto;
     // El aviso sale donde estaba «Guardar»: el segundo toque de un doble toque no cuenta.
-    b.addEventListener('click', () => { if (Date.now() - nacio < 600) return; quitar(); alTocar?.(); });
+    b.addEventListener('click', () => {
+      if (Date.now() - nacio < 600) return;
+      quitar(); alTocar?.();
+    });
     t.append(b);
     return b;
   };
@@ -228,6 +240,7 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
   function limpiar() {
     document.removeEventListener('keydown', teclas, true);
     window.removeEventListener('popstate', alAtras);
+    document.removeEventListener('otro-dia', alOtroDia);
     cierresPorHash.delete(cerrarSinHistorial);
     fondo.remove();
     algoCambio();
@@ -279,6 +292,8 @@ export function abrirHoja({ titulo = '', contenido, alAbrir, ancho = 'normal' } 
   }
   document.addEventListener('keydown', teclas, true);
   window.addEventListener('popstate', alAtras);
+  const alOtroDia = () => { if (!escrito) cerrar(); }; // quedó abierta de ayer sin escribir nada: guardaría con la fecha de ayer
+  document.addEventListener('otro-dia', alOtroDia);
   cierresPorHash.add(cerrarSinHistorial);
   x.addEventListener('click', cerrar);
   let pulsoEnFondo = false;

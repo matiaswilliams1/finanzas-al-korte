@@ -16,7 +16,7 @@ import { abrirFormPrestamo } from './prestamo-form.js';
 
 const pausa = () => new Promise((r) => setTimeout(r, 60)); // que una hoja termine de cerrarse antes de abrir la otra
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
-const marcar = (cambios) => store.guardarAjustes({ pasos: { ...store.ajustes().pasos, ...cambios } });
+const marcar = (cambios) => store.juntos((t) => t.ajustes({ pasos: { ...store.ajustes().pasos, ...cambios } }));
 
 function misPasos() {
   const aj = store.ajustes();
@@ -104,7 +104,7 @@ function celulares() {
         if (queja) { errorCampo(campo, queja); malos.push(campo); } else if (numero) puestos.push([c.id, numero]);
       }
       if (malos.length) { malos[0].focus(); return; }
-      for (const [id, telefono] of puestos) await store.actualizar('clientes', id, { telefono });
+      await store.juntos((t) => { for (const [id, telefono] of puestos) t.actualizar('clientes', id, { telefono }); });
       if (puestos.length) toast(puestos.length === 1 ? 'Celular guardado' : `${puestos.length} celulares guardados`, { tipo: 'ok' });
       cerrar();
     }),

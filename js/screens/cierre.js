@@ -99,38 +99,30 @@ export async function abrirCierre() {
 async function guardar(conteos) {
   const h = hoy();
   const d = store.datos();
-  const habiaActividad = (d.actividad || []).some((a) => a.id === h && !a.deleted);
   const antes = cierreDe(d, h)?.cuentas || null;
   const anotado = anotadoAlCerrar(d, cierreDe(d, h));
-  const creados = [];
-  const quitados = [];
-  const nuevas = [];
-  const puestas = []; // cuentas que no tenían saldo puesto: lo contado es su saldo, sin anotar nada
-  for (const { movimiento, ...linea } of planCierre(sinLoAnotado(d, anotado, conteos.map((c) => c.cuentaId)), h, conteos)) {
-    const viejo = anotado.get(linea.cuentaId);
-    const cuenta = store.obtener('cuentas', linea.cuentaId);
-    if (cuenta?.saldoPorPoner) {
-      puestas.push({ id: cuenta.id, saldoInicial: cuenta.saldoInicial });
-      await store.actualizar('cuentas', cuenta.id, { saldoInicial: saldoInicialPara(linea.contado, linea.esperado, cuenta.saldoInicial), saldoPorPoner: false });
-      linea.esperado = linea.contado;
-    }
-    if (viejo && movimiento && viejo.que === linea.que && viejo.mov.valor === movimiento.valor) { nuevas.push({ ...linea, movimientoId: viejo.mov.id }); continue; }
-    const m = movimiento ? await store.crear('movimientos', movimiento) : null;
-    if (m) creados.push(m.id);
-    if (viejo) { await store.borrar('movimientos', viejo.mov.id); quitados.push(viejo.mov.id); }
-    nuevas.push({ ...linea, movimientoId: m?.id || null });
-  }
-  await store.fijar('cierres', h, { fecha: h, cuentas: juntarCierre(antes, nuevas) });
-  await store.registrarActividad(h);
+  const plan = planCierre(sinLoAnotado(d, anotado, conteos.map((c) => c.cuentaId)), h, conteos);
+  const deshacer = await store.juntos((t) => {
+    const nuevas = plan.map(({ movimiento, ...linea }) => {
+      const viejo = anotado.get(linea.cuentaId);
+      const cuenta = store.obtener('cuentas', linea.cuentaId);
+      if (cuenta?.saldoPorPoner) { // no tenía saldo puesto: lo contado es su saldo, sin anotar nada
+        t.actualizar('cuentas', cuenta.id, { saldoInicial: saldoInicialPara(linea.contado, linea.esperado, cuenta.saldoInicial), saldoPorPoner: false });
+        linea.esperado = linea.contado;
+      }
+      if (viejo && movimiento && viejo.que === linea.que && viejo.mov.valor === movimiento.valor) return { ...linea, movimientoId: viejo.mov.id };
+      // Igual en todos los celulares: si dos cuadran la misma caja antes de juntarse, la diferencia queda una sola vez.
+      const fijo = `cuadre-${h}-${linea.cuentaId}`, usado = store.documento().colecciones.movimientos.some((x) => x.id === fijo);
+      const m = movimiento ? t.crear('movimientos', { ...movimiento, ...(!usado && { id: fijo }) }) : null;
+      if (viejo) t.borrar('movimientos', viejo.mov.id);
+      return { ...linea, movimientoId: m?.id || null };
+    });
+    t.fijar('cierres', h, { fecha: h, cuentas: juntarCierre(antes, nuevas) });
+  });
   const c = capitalTotal(store.datos(), h).cuentas.detalle.find((x) => x.id === conteos[0].cuentaId);
   toast(conteos.length > 1 ? `Caja cuadrada: ${conteos.length} cuentas` : c ? `Caja cuadrada: ${c.nombre} quedó en ${$p(c.saldo)}` : 'Caja cuadrada', { tipo: 'ok', accion: { texto: 'Deshacer', alTocar: async () => {
     try {
-      for (const id of creados) await store.borrar('movimientos', id);
-      for (const id of quitados) await store.actualizar('movimientos', id, { deleted: false });
-      for (const { id, saldoInicial } of puestas) await store.actualizar('cuentas', id, { saldoInicial, saldoPorPoner: true });
-      if (antes) await store.fijar('cierres', h, { fecha: h, cuentas: antes });
-      else await store.borrar('cierres', h);
-      if (!habiaActividad) await store.borrar('actividad', h);
+      await deshacer();
       toast('Listo, se deshizo');
     } catch (e) { console.error('Deshacer cuadre:', e?.message); toast('No se pudo deshacer', { tipo: 'error' }); }
   } } });

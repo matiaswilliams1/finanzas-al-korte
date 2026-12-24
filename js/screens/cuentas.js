@@ -171,10 +171,10 @@ function renderCuentas(cont) {
   const cap = capitalTotal(d, hoy());
   pintar(cont, html`
     <div class="pila pila--grande">
-      <div class="lista">
+      <div class="lista bento">
+        <div class="bi-total"><strong>Total · Capital General</strong>${cifra(cap.total, { tam: 'l', signo: cap.total < 0 })}</div>
         ${activas.map(filaCuenta)}
         ${fila({ titulo: 'Cartera general', subtitulo: 'Lo que te deben', derecha: cifra(cap.cartera.total, { tam: 's' }), ruta: 'inicio', avatar: icono('clientes', { tam: 20 }) })}
-        <div class="bi-total"><strong>Total · Capital General</strong>${cifra(cap.total, { tam: 'l', signo: cap.total < 0 })}</div>
       </div>
       ${faltaPorPoner(filas) ? html`<div class="texto-2">Hay cuentas donde falta poner cuánto tienes.</div>` : ''}
       <div class="pila pila--chica">
@@ -185,7 +185,7 @@ function renderCuentas(cont) {
       ${archivadas.length ? html`
         <div class="pila pila--chica">
           <div class="seccion-titulo">Archivadas</div>
-          <div class="lista">${archivadas.map(filaCuenta)}</div>
+          <div class="lista bento">${archivadas.map(filaCuenta)}</div>
         </div>` : ''}
     </div>`, { nueva: () => abrirFormCuenta(), cuadrar: () => abrirCierre(), movimientos: () => ir('movimientos') });
 }
@@ -256,6 +256,7 @@ function renderCuenta(cont, { id } = {}) {
     if (!Number.isInteger(v.tieneHoy)) { mostrarErrores(formSaldo, { tieneHoy: 'Escribe cuánto tienes (puede ser 0)' }); return; }
     const saldoInicial = saldoInicialPara(v.tieneHoy, saldoCuenta(store.datos(), id), c.saldoInicial);
     await store.actualizar('cuentas', id, { saldoInicial, saldoPorPoner: false });
+    formSaldo.reset(); // ya no está a medio escribir
     toast('Saldo guardado', { tipo: 'ok' });
   });
 }

@@ -64,7 +64,7 @@ function renderCliente(cont, { id } = {}) {
   const pagado = abonos.reduce((s, g) => s + g.valor, 0);
   // La promesa que viene primero; si todas ya pasaron, la más reciente.
   const promesas = activos.map((x) => promesaVigente(x.p, d.pagos, hoyF)).filter(Boolean).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  const promesa = promesas.find((x) => x.fecha >= hoyF) || promesas.at(-1);
+  const promesa = promesas.find((x) => x.fecha >= hoyF) || promesas[promesas.length - 1];
   const fotos = d.fotos.filter((f) => f.clienteId === id);
   const historial = historialCliente(d, id);
   const filaHistorial = (h) => html`<span class="cb-historial__fecha">${formatoFecha(h.fecha)}</span><span>${h.texto}</span><span class="negrita">${formatoPesos(h.valor)}</span>`;

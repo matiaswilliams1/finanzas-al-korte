@@ -330,7 +330,7 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (venta?.error) errores.fechaInicio = venta.error;
       if (yaDebia()) { delete errores.entregado; if (errores.totalDevolver) errores.totalDevolver = 'Escribe cuánto te debe'; }
       if (errores.entregado && !viejo && !esVenta) errores.entregado = 'Escribe cuánto le prestaste';
-      if (viejo && arrastre > 0 && !c.entregado) delete errores.entregado; // renovar sin plata nueva es válido
+      if (arrastre > 0 && !c.entregado) delete errores.entregado; // renovar sin plata nueva es válido, y corregirlo después también
       // Cuotas: un solo error y en el campo que la persona llena.
       if (c.abierto) delete errores.valorCuota;
       else if (!c.numCuotas) {
@@ -358,33 +358,22 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (existente?.importado === true && c.cuentaId && c.entregado > 0 && !(await confirmar({ titulo: 'Sale plata de tu cuenta', mensaje: `Lo cambiaste a préstamo nuevo: van a salir ${formatoPesos(c.entregado)} de ${store.obtener('cuentas', c.cuentaId)?.nombre || 'tu cuenta'}.`, aceptar: 'Sí, descontar' }))) return;
 
       if (viejo) {
-        const n = await store.crear('prestamos', candidato);
-        await store.actualizar('prestamos', viejo.id, { ...cambiosViejo, renovadoEn: n.id });
-        celebrar('¡Préstamo renovado!', { enlace: enlaceAviso(n, hoyF) });
+        let n;
+        await store.juntos((t) => { n = t.crear('prestamos', candidato); t.actualizar('prestamos', viejo.id, { ...cambiosViejo, renovadoEn: n.id }); });
+        celebrar('¡Préstamo renovado!', { suena: 'moneda', enlace: enlaceAviso(n, hoyF) });
         cerrar(n.id);
       } else if (existente) {
         const { id: _i, createdAt: _c, updatedAt: _u, deleted: _d, ...cambios } = candidato;
-        // Las líneas de la venta y el préstamo se guardan juntos: si algo falla, todo vuelve a como estaba.
-        const volver = [];
-        const guardar = async (col, rid, nuevos) => {
-          const r = store.obtener(col, rid); // `actualizar` cambia el mismo objeto: se copia antes
-          const antes = Object.fromEntries(Object.keys(nuevos).map((k) => [k, r[k]]));
-          await store.actualizar(col, rid, nuevos);
-          volver.push(() => store.actualizar(col, rid, antes));
-        };
-        try {
-          for (const l of venta.lineas) await guardar('movInventario', l.id, l.cambios);
-          await guardar('prestamos', existente.id, cambios);
-        } catch (e) {
-          for (const f of volver.reverse()) await f();
-          throw e;
-        }
+        await store.juntos((t) => {
+          for (const l of venta.lineas) t.actualizar('movInventario', l.id, l.cambios);
+          t.actualizar('prestamos', existente.id, cambios);
+        });
         toast('Cambios guardados', { tipo: 'ok' });
         cerrar(existente.id);
       } else {
         const n = await store.crear('prestamos', candidato);
         const sale = n.entregado > 0 && store.obtener('cuentas', n.cuentaId);
-        toast(sale ? `Prestaste ${formatoPesos(n.entregado)} de ${sale.nombre}` : yaDebia() ? `Anotado: te debe ${formatoPesos(n.totalDevolver)}` : 'Préstamo anotado', { tipo: 'ok', duracion: 5000, enlace: enlaceAviso(n, hoyF), accion: { texto: 'Deshacer', alTocar: async () => { await store.borrar('prestamos', n.id); toast(`Se borró ese préstamo: ${formatoPesos(n.totalDevolver)}`); } } });
+        toast(sale ? `Prestaste ${formatoPesos(n.entregado)} de ${sale.nombre}` : yaDebia() ? `Anotado: te debe ${formatoPesos(n.totalDevolver)}` : 'Préstamo anotado', { tipo: 'ok', suena: 'moneda', duracion: 5000, enlace: enlaceAviso(n, hoyF), accion: { texto: 'Deshacer', alTocar: async () => { await store.borrar('prestamos', n.id); toast(`Se borró ese préstamo: ${formatoPesos(n.totalDevolver)}`); } } });
         cerrar(n.id);
       }
     });

@@ -5,6 +5,7 @@ import * as auth from './data/auth.js';
 import * as registro from './modulos/registro.js';
 import { iniciarRouter, alCambiarRuta, repintar, atras, irPestana } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
+import { hoy } from './core/fechas.js';
 import { subirAGoogle } from './screens/copia.js'; // fijo, no con import(): la ventana de Google debe abrirse en el mismo toque
 
 // Pantallas y módulos se cargan por separado con import(): si uno falla, el resto de la app sigue.
@@ -137,12 +138,16 @@ async function cargarTodo() {
   if (res[0].status === 'rejected' || res[1].status === 'rejected') throw new Error('no cargó la pantalla principal'); // sin «entrada» o «inicio» se vería vacía
 }
 
+function perfilElegido() {
+  const modo = localStorage.getItem('finanzas-al-korte.modo'), correo = auth.sesionGuardada()?.email;
+  return modo === 'local' ? 'local' : modo === 'google' && correo ? `g:${correo}` : null;
+}
+
 async function arrancar() {
   registrarSW();
-  const modo = localStorage.getItem('finanzas-al-korte.modo');
-  let perfil = null;
-  if (modo === 'local') perfil = 'local';
-  else if (modo === 'google') { const s = auth.sesionGuardada(); if (s?.email) perfil = `g:${s.email}`; }
+  const perfil = perfilElegido();
+  // En otra pestaña se entró con otra cuenta o se salió: esta seguiría anotando donde ya nadie mira.
+  for (const [quien, evento] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) quien.addEventListener(evento, () => { if (document.visibilityState === 'visible' && perfilElegido() !== perfil) recargar(); });
 
   await cargarTodo();
   pintarEsqueleto(perfil);
@@ -180,16 +185,28 @@ async function arrancar() {
   let pendiente = null;
   store.suscribir(({ tipo }) => {
     if (tipo === 'ya-borrado') toast('Esto ya se había borrado', { tipo: 'error', fijo: true });
+    if (tipo === 'no-guardo') toast('No se pudo guardar y no se cambió nada. Si el aparato está lleno, libera espacio y repite', { tipo: 'error', fijo: true, duracion: 9000 });
     aplicarLetra();
     clearTimeout(pendiente);
     pendiente = setTimeout(() => { pintarNav(); repintar(); }, 120);
   });
 
   iniciarRouter({ inicial: 'inicio' });
+
+  // Puede quedar abierta de un día para otro: lo que toca cobrar es lo de hoy. Al volver a ella, además, se cierran las ventanas de ayer sin nada escrito (ui.js).
+  let dia = hoy();
+  const revisarDia = (ev) => {
+    if (document.visibilityState !== 'visible' || hoy() === dia) return;
+    dia = hoy();
+    if (ev) document.dispatchEvent(new Event('otro-dia'));
+    repintar();
+  };
+  for (const [quien, evento] of [[document, 'visibilitychange'], [window, 'pageshow'], [window, 'focus']]) quien.addEventListener(evento, revisarDia);
+  setInterval(revisarDia, 60000);
 }
 
 arrancar().catch((e) => {
   console.error('Error de arranque:', e?.message);
   document.body.classList.add('sin-shell');
-  mostrarFallo(['No terminó de cargar. Espera un minuto y vuelve a intentar.', 'Tus datos no se tocaron.']);
+  mostrarFallo(['No terminó de cargar. Revisa la señal y vuelve a intentar en un minuto.', 'Tus datos no se tocaron.']);
 });

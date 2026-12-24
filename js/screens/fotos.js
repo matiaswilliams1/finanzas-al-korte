@@ -30,6 +30,5 @@ export async function comprimirImagen(archivo, max = 1280) {
 export async function guardarFotoProducto(productoId, archivo) {
   const blob = await comprimirImagen(archivo);
   const previas = store.datos().fotos.filter((f) => f.productoId === productoId);
-  await store.guardarFoto(blob, { productoId, tipo: 'producto' });
-  for (const f of previas) await store.borrar('fotos', f.id);
+  await store.guardarFoto(blob, { productoId, tipo: 'producto' }, previas);
 }

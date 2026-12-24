@@ -15,18 +15,18 @@ export const idCuentaGuia = (nombre) => {
   return n === 'efectivo' ? 'cta-efectivo' : `cta-guia-${n}`;
 };
 
-async function guardar(cuentas, vende) {
+const guardar = (cuentas, vende) => store.juntos((t) => {
   for (const c of cuentas) {
     const id = idCuentaGuia(c.nombre);
-    if (!store.obtener('cuentas', id)) await store.fijar('cuentas', id, { ...c, archivada: false });
+    if (!store.obtener('cuentas', id)) t.fijar('cuentas', id, { ...c, archivada: false });
   }
   // Los préstamos y las ventas se anotan en estos negocios.
   for (const clave of vende ? ['prestamos', 'compraventa'] : ['prestamos']) {
     const [id, nombre] = NEGOCIOS_GUIA[clave];
-    if (!store.obtener('negocios', id)) await store.fijar('negocios', id, { nombre });
+    if (!store.obtener('negocios', id)) t.fijar('negocios', id, { nombre });
   }
-  await store.guardarAjustes({ guia: 'hecha', modulos: { prestamos: true, compraventa: vende } });
-}
+  t.ajustes({ guia: 'hecha', modulos: { prestamos: true, compraventa: vende } });
+});
 
 // Lo escrito aquí no se pierde al volver atrás, recargar o ir a «Pegar mi lista».
 const leerBorrador = () => { try { return JSON.parse(sessionStorage.getItem('finanzas-al-korte.guia')) || {}; } catch { return {}; } };

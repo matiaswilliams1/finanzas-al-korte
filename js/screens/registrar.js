@@ -105,7 +105,7 @@ function validarMovimiento(form, v, esTransf) {
 async function crearMovimiento(campos) {
   const m = await store.crear('movimientos', campos);
   const cual = store.obtener('cuentas', campos.cuentaId)?.nombre || 'tu cuenta';
-  toast(campos.tipo === 'gasto' ? `Gastaste ${formatoPesos(campos.valor)} de ${cual}` : campos.tipo === 'ingreso' ? `Entraron ${formatoPesos(campos.valor)} a ${cual}` : '¡Plata pasada!', { tipo: 'ok', accion: { texto: 'Deshacer', alTocar: async () => {
+  toast(campos.tipo === 'gasto' ? `Gastaste ${formatoPesos(campos.valor)} de ${cual}` : campos.tipo === 'ingreso' ? `Entraron ${formatoPesos(campos.valor)} a ${cual}` : '¡Plata pasada!', { tipo: 'ok', suena: 'moneda', accion: { texto: 'Deshacer', alTocar: async () => {
     try { await borrarMovimiento(m.id); toast('Listo, se deshizo', { tipo: 'ok' }); }
     catch (e) { console.error('Deshacer:', e?.message); toast('No se pudo deshacer', { tipo: 'error' }); }
   } } });

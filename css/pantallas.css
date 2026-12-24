@@ -1,23 +1,32 @@
 /* Estilos propios de cada pantalla. Usan las variables de base.css. */
 
+/* ---------- Bento: fichas de distinto tamaño que encajan, siempre a 10px ---------- */
+.capital, .capital__filas, .lista.bento, .cb-ficha .bi-datos, .an-lista { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.capital > *, .bento > .bi-total { grid-column: span 2; }
+.capital__fila, .lista.bento > .fila { display: flex; flex-flow: column; align-items: flex-start; gap: 0; width: 100%; min-width: 0; min-height: 116px; padding: 12px 14px; border: 1px solid var(--borde-tarjeta); border-radius: var(--r-l); background: var(--papel); box-shadow: var(--sombra-papel); color: var(--texto); font: inherit; text-align: left; cursor: pointer; container-type: inline-size; }
+.capital__fila:active, .lista.bento > .fila:active { background: var(--superficie-2); box-shadow: var(--sombra-oprimida); }
+.capital__fila .fila__avatar, .bento > .fila .fila__avatar { width: 36px; height: 36px; font-size: 15px; margin-bottom: auto; }
+/* La que queda sola en su renglón lo ocupa todo: nunca hay huecos. */
+.capital__fila:last-child:nth-child(odd) { grid-column: span 2; flex-flow: row; align-items: center; gap: var(--e-3); min-height: 64px; }
+.capital__fila:last-child:nth-child(odd) .fila__avatar { margin: 0; }
+.capital__fila:last-child { background: linear-gradient(#FFFFFF, var(--azul-50)); }
+
 /* ---------- Capital General: cada cuenta y la cartera ---------- */
-.capital { padding: var(--e-4) 18px 18px; border-radius: var(--r-l); background: var(--negro); color: #fff; }
+.capital__caja { padding: 14px 18px var(--e-4); border-radius: var(--r-l); background: var(--tricolor) top / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; container-type: inline-size; }
 .capital__rotulo { font-weight: 600; color: var(--plata); }
 /* Encoge según las letras que traiga (--letras), para que un valor enorme quepa en un renglón. */
-.capital__caja { container-type: inline-size; }
 .capital__total { font-size: min(var(--t-xxl), calc(100cqi / (var(--letras) * .6))); font-weight: 700; line-height: 1.2; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
-.capital__filas { margin: var(--e-2) 0 var(--e-3); }
-.capital__fila { display: flex; align-items: center; gap: var(--e-3); min-height: 50px; padding: 5px 0; color: inherit; border-top: 1px solid rgba(255,255,255,.16); }
-.capital__fila .fila__avatar { width: 34px; height: 34px; font-size: 15px; background: rgba(255,255,255,.14); color: #fff; }
-.capital__fila .fila__avatar:has(.banco-logo) { background: #fff; }
-.capital__nombre { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
-.capital__valor { font-weight: 700; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
-.capital__nota { margin-bottom: var(--e-3); font-size: var(--t-s); color: var(--plata); }
-.capital .btn { background: #fff; color: var(--texto); }
+.capital__nombre { margin-top: 10px; font-size: var(--t-s); font-weight: 600; color: var(--texto-2); max-width: 100%; overflow-wrap: anywhere; line-height: 1.25; }
+.capital__valor { font-size: 15px; font-size: min(21px, calc(100cqi / (var(--letras) * .6))); font-weight: 700; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
+.capital__fila:last-child:nth-child(odd) .capital__nombre { flex: 1; min-width: 0; margin: 0; font-size: var(--t-m); color: var(--texto); }
+.capital__nota { margin-top: 2px; font-size: var(--t-s); color: var(--plata); }
+/* Cifras en metal: el degradado va recortado al texto */
+.capital__total, .pasos__total, .bi-total .cifra:not(.negativo) { background: var(--metal); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.bi-total .negativo { color: #FF97A1; }
 
 /* ---------- Mi negocio ---------- */
 .bi-inicio { gap: var(--e-3); }
-.bi-frase { padding: var(--e-3) var(--e-4); border: 1px solid var(--borde); border-radius: var(--r-l); background: var(--superficie); font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.bi-frase { padding: var(--e-3) var(--e-4); border: 1px solid var(--borde-tarjeta); border-radius: var(--r-l); background: var(--papel); box-shadow: var(--sombra-papel); font-weight: 600; line-height: 1.35; text-wrap: balance; }
 .bi-cliente { display: flex; flex-direction: column; padding: var(--e-3) 14px; }
 .bi-cliente[hidden] { display: none; }
 .bi-fila__cab { display: flex; align-items: center; gap: var(--e-3); min-height: 46px; color: inherit; font-size: var(--t-s); }
@@ -30,11 +39,15 @@
 .bi-abono { color: var(--ok); font-weight: 700; }
 .bi-botones { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin-top: auto; padding-top: 10px; }
 .bi-botones .btn { min-height: 46px; padding-inline: var(--e-1); }
-.bi-total { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--e-2); padding: var(--e-4); border: 0; background: var(--negro); color: #fff; }
+.bi-total { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--e-2); padding: var(--e-4); border: 0; background: var(--tricolor) bottom / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; }
 .bi-total .texto-2 { color: var(--plata); }
 .bi-datos { margin: 0; }
 .bi-datos > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--e-2); padding: 7px 0; border-top: 1px solid var(--borde); }
 .bi-datos dd { margin: 0; font-weight: 700; }
+/* Dos fichas si en cada una cabe 1.252.160.000 entero; si no, una debajo de la otra. */
+.cb-ficha .bi-datos { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.2em), 1fr)); }
+.cb-ficha .bi-datos > div { gap: 2px 8px; padding: 10px 12px; border: 0; border-radius: var(--r-m); background: var(--superficie-2); box-shadow: var(--sombra-hundida); }
+.cb-ficha .bi-datos dt { font-size: var(--t-s); color: var(--texto-2); }
 .bi-linea { margin: 0; font-weight: 600; }
 .bi-linea:empty { display: none; }
 .bi-dos { grid-template-columns: 1fr 1fr; align-items: end; }
@@ -47,23 +60,26 @@
   .bi-dos .campo--dinero .campo__control { padding: 10px 6px 10px 25px; font-size: 16px; letter-spacing: -0.4px; }
 }
 /* Buscar cliente queda a la mano al bajar por la lista */
-[data-pantalla="inicio"] [data-buscar] { position: sticky; top: calc(var(--seg-arriba) + var(--barra-alto) + 6px); z-index: 5; box-shadow: 0 0 0 7px var(--fondo); }
+[data-pantalla="inicio"] [data-buscar] { position: sticky; top: calc(var(--seg-arriba) + var(--barra-alto) + 6px); z-index: 5; box-shadow: var(--sombra-campo), 0 0 0 7px var(--fondo); }
 .fila__der, .ng-dato__valor, .ng-vivo__fila b, .ng-total__fila b, .bi-datos dd { font-variant-numeric: lining-nums tabular-nums; }
 
 /* ---------- Escoger el banco por su logo ---------- */
 .bancos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--e-2); }
-.banco-op { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 82px; padding: var(--e-2) 2px; border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--superficie); font-size: 13px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; text-align: center; overflow-wrap: anywhere; }
-.banco-op[aria-pressed="true"] { border-color: var(--azul); background: var(--azul-50); box-shadow: inset 0 0 0 1px var(--azul); }
+.banco-op { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 82px; padding: var(--e-2) 2px; border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); font-size: 13px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; text-align: center; overflow-wrap: anywhere; }
+.banco-op[aria-pressed="true"] { border-color: var(--azul); background: linear-gradient(#FFFFFF, var(--azul-50)); box-shadow: inset 0 0 0 1px var(--azul), 0 3px 0 var(--azul); }
 .banco-op .fila__avatar { width: 40px; height: 40px; }
 html.letra-grande .bancos { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 html.letra-grande .banco-op { font-size: 16px; }
 
 /* ---------- Anotar: + entra plata, − sale ---------- */
-.an-lista { display: flex; flex-direction: column; gap: var(--e-2); }
-.an-op { display: flex; align-items: center; gap: var(--e-3); width: 100%; min-height: 58px; padding: var(--e-2) var(--e-3); border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--superficie); text-align: left; font-size: 18px; font-weight: 600; color: var(--texto); }
-.an-op__signo { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--ok); background: var(--ok-50); font: 700 24px/1 var(--fuente); }
-.an-op__signo--sale { color: var(--peligro); background: var(--peligro-50); }
-.an-op__signo--igual { color: var(--texto-2); background: var(--superficie-2); font-size: 18px; }
+.an-op { display: flex; align-items: center; gap: var(--e-3); width: 100%; min-height: 58px; padding: var(--e-2) var(--e-3); border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); text-align: left; font-size: 18px; font-weight: 600; color: var(--texto); }
+.an-lista .an-op { flex-flow: column; align-items: flex-start; justify-content: space-between; gap: var(--e-2); min-width: 0; min-height: 104px; padding: 12px 14px; border-radius: var(--r-l); line-height: 1.2; overflow-wrap: anywhere; }
+.an-lista .an-op:last-child:nth-child(odd) { grid-column: span 2; flex-flow: row; align-items: center; justify-content: flex-start; min-height: 64px; }
+.an-op__signo { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--ok); background: linear-gradient(#F6F9FE, #D9E5F9); box-shadow: var(--sombra-disco); font: 700 24px/1 var(--fuente); }
+.an-op__signo--sale { color: var(--peligro); background: linear-gradient(#FFF4F5, #F6D9DD); }
+.an-op__signo--igual { color: var(--texto-2); background: var(--disco); font-size: 18px; }
+
+.an-op:active, .banco-op:active, .banco-op[aria-pressed="true"]:active { box-shadow: var(--sombra-oprimida); }
 
 /* ---------- Préstamos y clientes ---------- */
 .p-resumen { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-3) var(--e-4); }
@@ -78,7 +94,7 @@ html.letra-grande .banco-op { font-size: 16px; }
 .p-foto img, .p-foto-vacia { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--superficie-2); display: grid; place-items: center; font-size: 28px; }
 .p-foto span { padding: var(--e-1) var(--e-2) var(--e-2); }
 .p-foto-grande { width: 100%; max-height: 70vh; object-fit: contain; border-radius: var(--r-m); background: var(--fondo); }
-.p-tabla-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--borde); border-radius: var(--r-m); background: var(--superficie); }
+.p-tabla-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--borde-tarjeta); border-radius: var(--r-m); background: var(--papel); box-shadow: var(--sombra-papel); }
 .p-tabla-scroll table { min-width: 680px; width: 100%; border-collapse: collapse; }
 .p-tabla-scroll th, .p-tabla-scroll td { padding: var(--e-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--borde); }
 .p-tabla-scroll th { font-size: var(--t-xs); color: var(--texto-2); font-weight: 600; white-space: nowrap; }
@@ -86,7 +102,8 @@ html.letra-grande .banco-op { font-size: 16px; }
 [data-plan] p { margin: 0; }
 /* «Quedó de pagar»: una pastilla por fecha */
 .rc2-chips { display: flex; flex-wrap: wrap; gap: var(--e-2); }
-.rc2-chip { flex: 1 1 auto; padding: 4px 14px; border: 1px solid var(--borde-boton); background: var(--superficie); }
+.rc2-chip { flex: 1 1 auto; padding: 4px 14px; border: 1px solid var(--borde-boton); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); }
+.rc2-chip:active { background: var(--tecla-2-baja); box-shadow: var(--sombra-oprimida); }
 .cb-acciones .btn { min-height: 44px; }
 .cb-rojo { color: var(--peligro); font-weight: 600; }
 .cb-historial { display: grid; grid-template-columns: auto 1fr auto; gap: var(--e-2) var(--e-3); align-items: baseline; }
@@ -119,9 +136,27 @@ html.letra-grande .banco-op { font-size: 16px; }
 /* ---------- Primera vez ---------- */
 .n-guia { max-width: 560px; margin: 0 auto; }
 
+/* ---------- Cuentas y productos en fichas ---------- */
+#vista .lista.bento { background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+.bento > .bi-total { border-radius: var(--r-l); }
+.bento > .fila .fila__cuerpo { flex: none; width: 100%; min-width: 0; margin-top: 10px; }
+.bento > .fila .fila__der { width: 100%; min-width: 0; margin: 2px 0 0; align-items: flex-start; text-align: left; }
+.bento > .fila .derecha { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.bento > .fila .cifra, .bento > .fila .derecha .negrita { font-size: 19px; }
+/* Con foto, la foto manda. */
+.bento > .fila:has(.ng-miniatura) .fila__avatar { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: var(--r-s); box-shadow: none; }
+@media (max-width: 599px) {
+  /* En dos columnas, la última que queda sola ocupa el renglón: dibujo a un lado, texto al otro. */
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(even), .bento:not(:has(> .bi-total)) > .fila:last-child:nth-child(odd) { grid-column: span 2; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-content: center; min-height: 0; }
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(even) .fila__avatar, .bento:not(:has(> .bi-total)) > .fila:last-child:nth-child(odd) .fila__avatar { grid-row: span 2; align-self: center; margin: 0; }
+  .bento > .fila:last-child:has(.ng-miniatura) .fila__avatar { max-width: 132px; }
+  .bento > .fila:last-child:nth-child(n) .fila__cuerpo { align-self: end; }
+}
+@media (max-width: 374px) { .bento > .fila .cifra, .bento > .fila .derecha .negrita { font-size: 15px; } }
+
 /* ---------- Inventario ---------- */
 /* La foto no pasa de ~320 x 200 px; sin foto es un recuadro bajo con el botón «Agregar foto». */
-.ng-foto { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-l); border: 1px solid var(--borde); background: var(--superficie); display: grid; place-items: center; max-width: 320px; max-height: 200px; margin-inline: auto; }
+.ng-foto { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-l); border: 1px solid var(--borde-tarjeta); background: var(--papel); box-shadow: var(--sombra-papel); display: grid; place-items: center; max-width: 320px; max-height: 200px; margin-inline: auto; }
 .ng-foto--vacia { aspect-ratio: auto; height: 72px; }
 .ng-foto--vacia .ng-foto__boton { position: relative; right: auto; bottom: auto; }
 .ng-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -145,9 +180,9 @@ html.letra-grande .banco-op { font-size: 16px; }
 .ng-vivo__bien { color: var(--ok); }
 .ng-vivo__mal { color: var(--peligro); }
 /* Plan de cuotas de la venta a crédito y una caja por producto */
-.ng-plan, .ng-linea { display: flex; flex-direction: column; gap: var(--e-3); padding: var(--e-3); border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--superficie); }
+.ng-plan, .ng-linea { display: flex; flex-direction: column; gap: var(--e-3); padding: var(--e-3); border: 1px solid var(--borde-boton); border-radius: var(--r-m); background: var(--papel); box-shadow: var(--sombra-papel); }
 .ng-linea [data-quitar] { align-self: flex-end; min-height: 44px; min-width: 44px; padding-inline: var(--e-4); color: var(--peligro); font-weight: 600; }
-.ng-total { padding: var(--e-3) var(--e-4); border-radius: var(--r-m); background: var(--superficie-2); }
+.ng-total { padding: var(--e-3) var(--e-4); border-radius: var(--r-m); background: var(--superficie-2); box-shadow: var(--sombra-hundida); }
 .ng-total__fila { display: flex; justify-content: space-between; align-items: baseline; gap: var(--e-3); font-weight: 600; }
 .ng-total__fila b { font-size: var(--t-l); }
 .ng-historial-vacio { color: var(--texto-2); font-size: var(--t-s); padding: var(--e-2) var(--e-1); }
@@ -180,16 +215,18 @@ html.letra-grande .banco-op { font-size: 16px; }
 .pasos__barra span { flex: 1; height: 8px; border-radius: 4px; background: var(--realce); }
 .pasos__barra .pasos__va { background: var(--azul); }
 .pasos__si { display: grid; place-items: center; width: 100%; height: 100%; background: var(--azul); color: #fff; }
-.pasos__ejemplo { display: flex; flex-direction: column; justify-content: center; gap: var(--e-3); min-height: 232px; padding: var(--e-4); border-radius: var(--r-l); background: var(--superficie-2); pointer-events: none; }
+.pasos__ejemplo { display: flex; flex-direction: column; justify-content: center; gap: var(--e-3); min-height: 232px; padding: var(--e-4); border-radius: var(--r-l); background: var(--superficie-2); box-shadow: var(--sombra-hundida); pointer-events: none; }
 .pasos__que { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-2); }
 .pasos__que .an-op { justify-content: center; min-height: 48px; padding: var(--e-2); text-align: center; }
 .pasos__van { flex: none; }
 @media (max-height: 640px) { .pasos__ejemplo { min-height: 0; padding: var(--e-3); } .pasos__recibo canvas { width: 150px; } }
 .pasos__total { font-size: var(--t-xl); margin-bottom: var(--e-2); }
 .pasos__recibo canvas { display: block; width: min(100%, 230px); height: auto; margin: 0 auto; border-radius: var(--r-s); }
-.pasos__aviso { display: flex; justify-content: space-between; gap: var(--e-3); padding: var(--e-4); border-radius: var(--r-m); background: var(--negro); color: #fff; }
+.pasos__aviso { display: flex; justify-content: space-between; gap: var(--e-3); padding: var(--e-4); border-radius: var(--r-m); background: var(--tricolor) top / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; }
 @media print {
   html, body { background: #fff !important; }
+  *, *::before, *::after { box-shadow: none !important; }
+  .capital__total, .pasos__total, .bi-total .cifra { background: none; -webkit-text-fill-color: currentColor; }
   .firma { display: none; }
   body.imprimiendo-recibo > *:not(.hoja__fondo) { display: none !important; }
   body.imprimiendo-recibo .hoja__fondo { position: static !important; background: none !important; display: block !important; padding: 0 !important; }
@@ -199,17 +236,32 @@ html.letra-grande .banco-op { font-size: 16px; }
   body.imprimiendo-recibo .ev-img { display: block; width: auto; max-width: 100%; max-height: 96vh; margin: 0 auto; border: 0; }
 }
 
+/* ---------- Clientes: cada uno es su tarjeta ---------- */
+.lista > .bi-cliente { background: var(--papel); }
+@media (max-width: 599px) {
+  /* padding 1px en vez del borde: el contenido queda donde estaba */
+  .lista:has(> .bi-cliente) { gap: 10px; padding: 1px; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+  .lista > .bi-cliente { border-radius: var(--r-l); box-shadow: 0 0 0 1px var(--borde-tarjeta), var(--sombra-papel); }
+}
+
 /* ---------- Tableta y computador: las listas pasan a tarjetas en columnas ---------- */
 html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
 @media (max-width: 359px) {
   .pestana { padding-inline: 0; font-size: 15px; }
   html.letra-grande .pestana { font-size: 16px; }
-  html.letra-grande .capital__fila { gap: var(--e-2); font-size: 17px; }
+  html.letra-grande .ng-datos { grid-template-columns: 1fr; }
 }
 @media (min-width: 600px) {
   [data-pantalla="inicio"] .pantalla, [data-pantalla="cuentas"] .pantalla, [data-pantalla="inventario"] .pantalla { max-width: 960px; }
-  :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; background: none; border: 0; border-radius: 0; overflow: visible; }
-  :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista > * { border: 1px solid var(--borde); border-radius: var(--r-l); }
+  :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; background: none; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+  :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista > * { border: 1px solid var(--borde-tarjeta); border-radius: var(--r-l); }
+  :is([data-pantalla="inicio"], [data-pantalla="cuentas"], [data-pantalla="inventario"]) #vista .lista > :not(.bi-total) { box-shadow: var(--sombra-papel); }
+  #vista .lista.bento { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  /* Cuentas: cuatro columnas, y la cartera (la última) llena lo que quede del renglón. */
+  #vista .bento:has(> .bi-total) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(4n+2) { grid-column: span 2; }
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(4n+1) { grid-column: span 3; }
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(4n) { grid-column: span 4; }
   #vista .bi-lado .lista { grid-template-columns: 1fr; } /* «Primeros pasos» es un solo renglón: de lado a lado */
 }
 @media (min-width: 1000px) {
@@ -223,7 +275,6 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
 }
 
 /* ---- arreglo R ---- */
-button.capital__fila { width: 100%; border-width: 1px 0 0; border-style: solid; border-color: rgba(255,255,255,.16); background: none; font: inherit; text-align: left; cursor: pointer; }
 [data-cartera] { scroll-margin-top: calc(var(--seg-arriba) + var(--barra-alto) + 8px); }
 .bi-titulo { display: flex; align-items: center; justify-content: space-between; gap: var(--e-2); }
 .bi-titulo .seccion-titulo { min-width: 0; margin: 0; }
