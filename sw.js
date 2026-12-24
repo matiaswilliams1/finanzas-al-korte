@@ -1,5 +1,5 @@
 // Finanzas al Korte — service worker. Cambiar VERSION en cada publicación (también en ajustes.js).
-const VERSION = 'finanzas-al-korte-v5';
+const VERSION = 'finanzas-al-korte-v5.1';
 
 // Cada archivo con su huella: la escribe `node tools/huellas.mjs` y la revisa tests/app.test.js.
 const ARCHIVOS = {
@@ -10,7 +10,7 @@ const ARCHIVOS = {
   './css/base.css': 'sha256-Bd4RUTKnEAAkkKoY/VKfnaB17b7WrOdFFGfBkn+oJaA=',
   './css/intro.css': 'sha256-u5e20vnYsIGnyMaGp6k6eynI091m0JbPDIqOpPQyw7I=',
   './css/pantallas.css': 'sha256-I8QqQJoU/ZtFqQTIkR1lDRp0oWHqXNCQ9s+kw3uU8sI=',
-  './js/app.js': 'sha256-7h1vjU/9JN1BxhFfhHj8a1+WEaCdcgL8yqt5kgR1suI=',
+  './js/app.js': 'sha256-LQ5fa4jofLHVDkDuBds0H8nAxwaXXp5WnV+d5VraG3E=',
   './js/core/anotar.js': 'sha256-kzKwm4SlUBPfzO70Rt6RBP4ilyfEiVvs4j81SlXUp3o=',
   './js/core/bancos.js': 'sha256-e+nXzZ2nGDnJCplMfbF1EXGqzNPJ3oIXlzFFA+PjERU=',
   './js/core/capital.js': 'sha256-cICtR0d0npTtC/JgcxUyg2MnGZhKhYa9QJ4WyOD5UYA=',
@@ -45,12 +45,12 @@ const ARCHIVOS = {
   './js/modulos/personal.js': 'sha256-cUd+MIDlJXlxGW/EckAjXuhaerExaCH3bQ6eQf6ORxM=',
   './js/modulos/prestamos.js': 'sha256-0PtQ017j6iiCc1z7leeae+gcU69wwY6I/u6sT1FV9ss=',
   './js/modulos/registro.js': 'sha256-9ZmoLgqY1rLjoWZ9bExdl0xCi5Ad+NbCsZzaVODGnXw=',
-  './js/screens/ajustes.js': 'sha256-kRGkuJt+VuKgZkNLrfItKUXiLevbnGC6v53wmgYirRM=',
+  './js/screens/ajustes.js': 'sha256-+JdoJ6NH4WZ1abxLI3symXkcmu1wQWQSiiIaAfQXaGs=',
   './js/screens/cierre.js': 'sha256-aZrHdZnbeoDl/WlGgRLLV856Z7CjBUfd3pK4d4En2R8=',
-  './js/screens/clientes.js': 'sha256-NsEszqy2fqlrYFDRc3IYwErFDv07rcYf5d/eb5nyEGw=',
+  './js/screens/clientes.js': 'sha256-q9GL7fzVDZoaamZV1kkP94Iv0FUcRLiJ+6O2t6bsm34=',
   './js/screens/copia.js': 'sha256-71q7L3/hCLlaPrusLK+QQVrvIMaihGiK9NBT7WQHO7c=',
   './js/screens/cuentas.js': 'sha256-zBEmuvVKSq4oTRa8miPD0KyqN+JpxgmCQwggxMKER+Y=',
-  './js/screens/entrada.js': 'sha256-wm2vNJq/B1jFyzaQx42THA82Ymlo2J18wCVcTXb97hU=',
+  './js/screens/entrada.js': 'sha256-etlKOu6zPOX/iHWDonR4YqKgyf5t8cKcEQp85vITZIo=',
   './js/screens/enviar.js': 'sha256-OKvde2VlMZ75p3zEcI5DOZ4mVTXHBG2/V/Q0ByHhLZM=',
   './js/screens/fotos.js': 'sha256-hLKZqXeLdSDFh15fAsmINSCAUhB4zNF2f9Vp4UKoUiA=',
   './js/screens/guia.js': 'sha256-E/COmWuUi85+I90u6lXHhH5acX81My8EVo+uJZx2lgI=',

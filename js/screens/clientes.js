@@ -165,9 +165,8 @@ function renderCliente(cont, { id } = {}) {
 }
 
 /** W25: fotos de clientes ya borrados. También se llama al abrir la app, por si se cerró antes de soltarlas. */
-export function soltarFotosHuerfanas() {
-  for (const fid of fotosHuerfanas(store.datos(), [...enEspera])) store.borrar('fotos', fid).catch((e) => console.error('Fotos huérfanas:', e?.message));
-}
+export const soltarFotosHuerfanas = () => Promise.all(fotosHuerfanas(store.datos(), [...enEspera])
+  .map((fid) => store.borrar('fotos', fid).catch((e) => console.error('Fotos huérfanas:', e?.message))));
 
 async function verFoto(fotoId) {
   const f = store.obtener('fotos', fotoId);

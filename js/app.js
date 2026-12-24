@@ -2,6 +2,7 @@
 import * as store from './data/store.js';
 import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
+import { estadoGuia } from './data/esquema.js';
 import * as registro from './modulos/registro.js';
 import { iniciarRouter, alCambiarRuta, repintar, atras, irPestana } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
@@ -146,6 +147,8 @@ function perfilElegido() {
 async function arrancar() {
   registrarSW();
   const perfil = perfilElegido();
+  const recien = sessionStorage.getItem('finanzas-al-korte.sin-cuenta'); // se acaba de tocar «Usar sin cuenta»: solo esa vez se sigue derecho
+  sessionStorage.removeItem('finanzas-al-korte.sin-cuenta');
   // En otra pestaña se entró con otra cuenta o se salió: esta seguiría anotando donde ya nadie mira.
   for (const [quien, evento] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) quien.addEventListener(evento, () => { if (document.visibilityState === 'visible' && perfilElegido() !== perfil) recargar(); });
 
@@ -153,15 +156,8 @@ async function arrancar() {
   pintarEsqueleto(perfil);
   conectarRutas();
 
-  if (!perfil) { // sin modo elegido: solo la pantalla de entrada
-    if (location.hash !== '#/entrada') history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
-    window.addEventListener('hashchange', () => { if (location.hash !== '#/entrada') location.replace('#/entrada'); });
-    iniciarRouter({ inicial: 'entrada' });
-    return;
-  }
-
   try {
-    await store.iniciar({ perfil });
+    if (perfil) await store.iniciar({ perfil });
   } catch (e) {
     console.error('No se pudo abrir el almacenamiento:', e?.message);
     document.body.classList.add('sin-shell');
@@ -169,6 +165,14 @@ async function arrancar() {
       : /versión más nueva/.test(e?.message || '') ? [e.message, 'Cierra y vuelve a abrir la app para que se actualice.']
       : ['No pudimos abrir tus datos en este aparato.', 'Si estás en una ventana privada, ábrela en una normal.'];
     mostrarFallo(aviso);
+    return;
+  }
+
+  // Sin cuenta, la guía nunca sale de primera: cada vez que se abre se ofrece antes «Entrar con Google».
+  if (!perfil || (perfil === 'local' && !recien && estadoGuia(store.ajustes(), store.datos()) === 'mostrar')) {
+    if (location.hash !== '#/entrada') history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
+    window.addEventListener('hashchange', () => { if (location.hash !== '#/entrada') location.replace('#/entrada'); });
+    iniciarRouter({ inicial: 'entrada' });
     return;
   }
 

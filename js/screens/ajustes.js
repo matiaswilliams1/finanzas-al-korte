@@ -11,7 +11,7 @@ import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { guardarCopia, recuperar } from './copia.js';
 
-const VERSION_APP = '5'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '5.1'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
@@ -43,11 +43,13 @@ async function cerrarSesion() {
   });
   if (!ok) return;
   auth.cerrarSesion();
-  enTurno(() => { // después del «atrás» de la pregunta: en iPhone desharía el cambio
-    history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
-    recargar();
-  });
+  aLaEntrada();
 }
+
+const aLaEntrada = () => enTurno(() => { // después del «atrás» de la pregunta: en iPhone desharía el cambio
+  history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
+  recargar();
+});
 
 async function borrarTodo() {
   const { colecciones } = store.documento();
@@ -61,9 +63,9 @@ async function borrarTodo() {
   if (!ok) return;
   if (hay && !(await guardarCopia())) { toast('No se borró nada: primero guarda la copia', { tipo: 'error', duracion: 6000 }); return; }
   await store.borrarTodo();
-  import('./clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {}); // si falla, se sueltan al volver a abrir
-  import('./importar.js').then((m) => m.guardarTexto('')).catch(() => {}); // la lista pegada sin guardar
-  ir('guia', {}, { reemplaza: true });
+  await import('./clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {}); // antes de salir: si después entra con Google, la base de aquí no se vuelve a abrir
+  await import('./importar.js').then((m) => m.guardarTexto('')).catch(() => {}); // la lista pegada sin guardar
+  if (esGoogle()) ir('guia', {}, { reemplaza: true }); else aLaEntrada();
 }
 
 registrarPantalla('ajustes', {

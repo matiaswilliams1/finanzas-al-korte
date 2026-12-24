@@ -2,10 +2,12 @@
 import { registrarPantalla } from '../ui/router.js';
 import { html, montar, boton, delegar, toast, recargar } from '../ui/ui.js';
 import * as auth from '../data/auth.js';
+import * as store from '../data/store.js';
 
 function entrarYArrancar(modo) {
   // Arranque limpio: la app lee el modo guardado y abre su base de datos.
   localStorage.setItem('finanzas-al-korte.modo', modo);
+  if (modo === 'local') sessionStorage.setItem('finanzas-al-korte.sin-cuenta', '1');
   history.replaceState(null, '', `${location.pathname}${location.search}#/inicio`);
   recargar();
 }
@@ -46,7 +48,11 @@ registrarPantalla('entrada', {
       if (el.dataset.accion === 'local') { entrarYArrancar('local'); return; }
       el.disabled = true;
       try {
-        await auth.iniciarSesion();
+        const sesion = await auth.iniciarSesion();
+        // Lo que se alcanzó a anotar sin llenar la guía se va con la cuenta. Si no hay nada no se pasa: después de «Borrar todo» llevaría lo borrado a Google.
+        if (store.listo() && ['clientes', 'productos'].some((c) => store.datos()[c].length)) {
+          await store.pasarA(`g:${sesion.email}`, () => localStorage.setItem('finanzas-al-korte.modo', 'google'));
+        }
         entrarYArrancar('google');
       } catch (e) {
         el.disabled = false;
