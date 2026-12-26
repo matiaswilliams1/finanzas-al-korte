@@ -20,13 +20,43 @@ export function lista() {
 export const nombreActivo = () => lista().find((p) => p.id === ACTIVO)?.nombre || 'Korte';
 export const anotar = (id, nombre) => localStorage.setItem('finanzas-al-korte.negocios', JSON.stringify({ ...anotados(), [id]: nombre }));
 export const elegir = (id) => localStorage.setItem('finanzas-al-korte.negocio', id);
-// Al entrar con Google, los otros negocios de este aparato también pasan a esa cuenta: cada uno la primera vez que se abre.
-// Los que quedaron esperando a otra cuenta no se le pasan a esta.
-const porPasar = () => intentar(() => JSON.parse(localStorage.getItem('finanzas-al-korte.pasar')));
-export function anotarPorPasar(cuenta) {
-  const antes = porPasar(), ajenos = antes && antes.de !== cuenta ? antes.ids : [];
-  localStorage.setItem('finanzas-al-korte.pasar', JSON.stringify({ de: cuenta, ids: lista().map((p) => p.id).filter((id) => id !== ACTIVO && !ajenos.includes(id)) }));
+// Cada negocio tiene su propia cuenta de Google: las llaves de cada uno llevan su marca; el primero usa las de siempre.
+export const deNegocio = (llave, id = ACTIVO) => (id ? `${llave}.${id}` : llave);
+export const modo = () => localStorage.getItem(deNegocio('finanzas-al-korte.modo'));
+export const ponerModo = (m) => localStorage.setItem(deNegocio('finanzas-al-korte.modo'), m);
+
+// Hasta la 5.4 la cuenta era una sola para todo el aparato: los negocios que ya estaban se quedan con ella (se mira una sola vez).
+export function repartirCuenta() {
+  if (localStorage.getItem('finanzas-al-korte.por-negocio')) return;
+  for (const id of new Set([ACTIVO, ...lista().map((p) => p.id)])) for (const k of id ? ['modo', 'sesion'] : []) {
+    const v = localStorage.getItem('finanzas-al-korte.' + k);
+    if (v && !localStorage.getItem(deNegocio('finanzas-al-korte.' + k, id))) localStorage.setItem(deNegocio('finanzas-al-korte.' + k, id), v);
+  }
+  localStorage.setItem('finanzas-al-korte.por-negocio', '1');
 }
+
+/** Un negocio que está guardado en la cuenta del que está abierto: se anota aquí y se abre con esa misma cuenta. */
+export function anotarConCuenta(id, nombre) {
+  anotar(id, String(nombre).slice(0, 24));
+  const sesion = localStorage.getItem(deNegocio('finanzas-al-korte.sesion'));
+  if (!sesion) return;
+  localStorage.setItem(deNegocio('finanzas-al-korte.sesion', id), sesion);
+  localStorage.setItem(deNegocio('finanzas-al-korte.modo', id), 'google');
+  const permiso = sessionStorage.getItem('finanzas-al-korte.token' + SUF); // el mismo de esta cuenta: en la página no pide otro toque
+  if (permiso) sessionStorage.setItem(deNegocio('finanzas-al-korte.token', id), permiso);
+}
+
+/** Lo saca de la lista de este aparato. El primero no se puede. */
+export function quitar(id) {
+  if (!id) return;
+  const a = anotados();
+  delete a[id];
+  localStorage.setItem('finanzas-al-korte.negocios', JSON.stringify(a));
+  for (const k of ['modo', 'sesion', 'drive', 'ultimaSync', 'copia', 'antes']) localStorage.removeItem(deNegocio('finanzas-al-korte.' + k, id));
+}
+
+// Lo que en la 5.4 quedó esperando pasar a la cuenta todavía pasa al abrirse. Ya no se anota nada nuevo aquí.
+const porPasar = () => intentar(() => JSON.parse(localStorage.getItem('finanzas-al-korte.pasar')));
 export const tocaPasar = (cuenta) => { const p = porPasar(); return !!p && p.de === cuenta && p.ids.includes(ACTIVO); };
 export const yaPaso = () => { const p = porPasar(); if (p) localStorage.setItem('finanzas-al-korte.pasar', JSON.stringify({ ...p, ids: p.ids.filter((id) => id !== ACTIVO) })); };
 

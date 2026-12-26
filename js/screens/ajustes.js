@@ -1,7 +1,7 @@
 // Ajustes: la cuenta de Google, la pantalla, el recordatorio y la copia de los datos.
 import { registrarPantalla, ir, enTurno } from '../ui/router.js';
 import { html, montar, delegar, boton, fila, campoTexto, segmentado, confirmar, toast, $, recargar } from '../ui/ui.js';
-import { SUF, nombreActivo, anotarPorPasar, elegir } from '../core/perfiles.js';
+import { ACTIVO, SUF, nombreActivo, modo, ponerModo, elegir } from '../core/perfiles.js';
 import { abrirPerfiles } from './perfiles.js';
 import { conSonido, ponerSonido } from '../ui/sonido.js';
 import * as store from '../data/store.js';
@@ -15,8 +15,8 @@ import { pedir, enBase64 } from '../ui/nativo.js';
 import { guardarCopia, recuperar } from './copia.js';
 import { cambiarPin, sacarPin, pintarSeguridad } from './candado.js';
 
-const VERSION_APP = '5.4'; // la misma de sw.js: app.test.js lo revisa
-const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
+const VERSION_APP = '5.5'; // la misma de sw.js: app.test.js lo revisa
+const esGoogle = () => modo() === 'google';
 
 function ultimaVez() {
   const iso = localStorage.getItem('finanzas-al-korte.ultimaSync' + SUF);
@@ -30,8 +30,7 @@ async function entrarConGoogle(el) {
   el.disabled = true;
   try {
     const sesion = await auth.iniciarSesion();
-    anotarPorPasar(`g:${sesion.email}`);
-    await store.pasarA(`g:${sesion.email}`, () => localStorage.setItem('finanzas-al-korte.modo', 'google'));
+    await store.pasarA(`g:${sesion.email}`, () => ponerModo('google'));
     recargar();
   } catch (e) {
     console.error('Entrar con Google:', e?.message);
@@ -41,19 +40,21 @@ async function entrarConGoogle(el) {
 }
 
 async function cerrarSesion() {
+  const tambien = auth.negociosDe(auth.sesionGuardada()?.email).filter((p) => p.id !== ACTIVO).map((p) => `«${p.nombre}»`);
   const ok = await confirmar({
     titulo: '¿Cerrar sesión?',
-    mensaje: store.pendientes() ? 'Lo último que anotaste todavía no ha subido a Google. Queda en este aparato y sube cuando vuelvas a entrar con la misma cuenta.' : 'Tus datos quedan en tu Google Drive y en este aparato. Para verlos, entra otra vez con la misma cuenta.',
+    mensaje: (tambien.length ? `También se cierra en ${tambien.join(', ')}, que usa la misma cuenta. ` : '') + (store.pendientes() ? 'Lo último que anotaste todavía no ha subido a Google. Queda en este aparato y sube cuando vuelvas a entrar con la misma cuenta.' : 'Tus datos quedan en tu Google Drive y en este aparato. Para verlos, entra otra vez con la misma cuenta.'),
     aceptar: 'Cerrar sesión',
   });
   if (!ok) return;
   auth.cerrarSesion();
   elegir(''); // quien entre después empieza en el principal
-  aLaEntrada();
+  // El principal puede seguir conectado a otra cuenta: entonces no hay por qué mostrarle la entrada.
+  aLaEntrada(localStorage.getItem('finanzas-al-korte.modo') ? 'inicio' : 'entrada');
 }
 
-const aLaEntrada = () => enTurno(() => { // después del «atrás» de la pregunta: en iPhone desharía el cambio
-  history.replaceState(null, '', `${location.pathname}${location.search}#/entrada`);
+const aLaEntrada = (pantalla = 'entrada') => enTurno(() => { // después del «atrás» de la pregunta: en iPhone desharía el cambio
+  history.replaceState(null, '', `${location.pathname}${location.search}#/${pantalla}`);
   recargar();
 });
 

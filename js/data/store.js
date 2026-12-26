@@ -442,6 +442,9 @@ const imposible = (col, r) => CIFRAS.some((k) => {
 const CON_NOMBRE = ['cuentas', 'clientes', 'productos'];
 const BASICAS = ['cuentas', 'clientes', 'prestamos', 'pagos', 'movimientos', 'productos', 'movInventario']; // las trae toda copia, también las de la primera versión
 
+/** ¿Hay algo anotado? Las categorías de fábrica no cuentan. */
+export const hayAnotado = () => BASICAS.some((c) => cache[c].length);
+
 // Devuelve la copia lista para usar, o lanza con el motivo. No cambia nada.
 export function validarCopia(copia) {
   if (!copia || copia.app !== 'finanzas-al-korte') throw new Error('Ese archivo no es una copia de Finanzas al Korte. No se cambió nada');

@@ -1,4 +1,5 @@
 // Ficha del cliente (deuda, abono, WhatsApp, fotos) y su formulario.
+import { modo } from '../core/perfiles.js';
 import { prestaPlata } from '../data/esquema.js';
 import * as store from '../data/store.js';
 import { html, delegar, $, toast, abrirHoja, confirmar, mostrarErrores, boton, cifra, fila, campoTexto, campoArea, segmentado, etiqueta } from '../ui/ui.js';
@@ -186,7 +187,7 @@ export async function verFoto(fotoId) {
     titulo: 'Foto',
     ancho: 'ancho',
     contenido: html`<div class="pila">
-      ${url ? html`<img class="p-foto-grande" src="${url}" alt="Foto del cliente">` : html`<p class="texto-2">${localStorage.getItem('finanzas-al-korte.modo') === 'google' ? 'Esta foto todavía no ha bajado a este aparato. Baja sola cuando haya internet.' : 'Esta foto no está en este aparato.'}</p>`}
+      ${url ? html`<img class="p-foto-grande" src="${url}" alt="Foto del cliente">` : html`<p class="texto-2">${modo() === 'google' ? 'Esta foto todavía no ha bajado a este aparato. Baja sola cuando haya internet.' : 'Esta foto no está en este aparato.'}</p>`}
       ${url && f.tipo === 'entrega' ? boton('Enviar prueba de entrega', { bloque: true, attrs: { 'data-accion': 'enviar-prueba' } }) : ''}
       ${boton('Borrar foto', { variante: 'peligro', bloque: true, attrs: { 'data-accion': 'eliminar-foto' } })}
     </div>`,

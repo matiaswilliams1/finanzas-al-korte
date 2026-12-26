@@ -4,7 +4,7 @@ import { unirDocumentos, sinCuentasRepetidas, traeAlgo } from './union.js';
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as drive from './drive.js';
-import { SUF, lista, anotar } from '../core/perfiles.js';
+import { SUF, lista, modo, anotarConCuenta } from '../core/perfiles.js';
 
 let est = { tipo: 'local', pendientes: 0, ultima: null, mensaje: 'Solo en este aparato' };
 const oyentes = new Set();
@@ -40,19 +40,20 @@ export function suscribir(fn) {
   return () => oyentes.delete(fn);
 }
 
-const esLocal = () => localStorage.getItem('finanzas-al-korte.modo') !== 'google';
+const esLocal = () => modo() !== 'google';
 
 /** ¿Ya se sabe qué hay guardado? Con Google, antes de la primera respuesta podría haber datos de otro aparato. */
 export const yaBusco = () => esLocal() || !!store.vistoEnDrive() || ['sincronizado', 'pendiente'].includes(est.tipo);
 
-// Negocios creados en otro aparato: se anotan aquí para poder abrirlos.
-async function descubrir(token, carpetaId) {
-  const conocidos = new Set(lista().map((p) => p.id));
+/** Negocios guardados en esta cuenta que en el aparato no están (los borrados no cuentan). */
+export async function negociosNuevos(token, carpetaId) {
+  const conocidos = new Set(lista().map((p) => p.id)), nuevos = [];
   for (const f of await drive.otrosPerfiles(token, carpetaId)) {
     if (conocidos.has(f.id)) continue;
-    const nombre = (await drive.descargarDatos(token, f.archivoId))?.ajustes?.negocio;
-    if (nombre) anotar(f.id, String(nombre).slice(0, 24));
+    const aj = (await drive.descargarDatos(token, f.archivoId))?.ajustes;
+    if (aj?.negocio && !aj.borrado) nuevos.push({ id: f.id, nombre: aj.negocio });
   }
+  return nuevos;
 }
 
 async function flujo(token) {
@@ -104,7 +105,8 @@ async function flujo(token) {
     if (mio) await drive.borrarArchivo(token, mio.id); // ya va junto en el otro
   }
   drive.recordarUnido(archivo.id);
-  await descubrir(token, carpetaId).catch(() => {}); // si falla, se vuelve a mirar la próxima vez
+  // Los creados en otro aparato se anotan para poder abrirlos. Si falla, se vuelve a mirar la próxima vez.
+  await negociosNuevos(token, carpetaId).then((n) => n.forEach((p) => anotarConCuenta(p.id, p.nombre))).catch(() => {});
   await store.limpiarPendientes(local.pendientes, { id: archivo.id, version });
   for (const f of await store.fotosPorSubir()) {
     const blob = await store.blobFoto(f.id);
@@ -118,6 +120,8 @@ async function flujo(token) {
     if (f.driveId && !f.driveBorrado) await drive.borrarArchivo(token, f.driveId);
     await store.quitarFoto(f.id);
   }
+  // Alguien siguió anotando en un negocio que se había borrado: deja de estar borrado, o nadie más lo volvería a encontrar.
+  if (store.ajustes().borrado && store.hayAnotado()) await store.guardarAjustes({ borrado: '' });
 }
 
 async function una({ interactivo = false } = {}) {

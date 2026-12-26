@@ -1,5 +1,5 @@
 // Que nada se pierda: guardar y recuperar la copia en un archivo, subir a Google, y cuántos días lleva algo sin guardarse fuera del aparato.
-import { ACTIVO, SUF, lista, nombreActivo } from '../core/perfiles.js';
+import { ACTIVO, SUF, lista, nombreActivo, modo } from '../core/perfiles.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import * as auth from '../data/auth.js';
@@ -116,7 +116,7 @@ export async function subirAGoogle() {
 
 /** Días que lleva lo más viejo sin guardarse fuera del aparato: en una copia o, con cuenta de Google, en Drive. */
 export function diasSinGuardar() {
-  const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
+  const google = modo() === 'google';
   const ultima = localStorage.getItem((google ? 'finanzas-al-korte.ultimaSync' : 'finanzas-al-korte.copia') + SUF) || '';
   // Lo sembrado de fábrica (año 2000) no es de la persona: no cuenta.
   let primero = '';

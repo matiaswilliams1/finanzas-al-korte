@@ -1,5 +1,5 @@
 // Primeros pasos: lo que falta para dejar la app lista y cómo se usa. Cada paso abre el formulario de siempre.
-import { SUF } from '../core/perfiles.js';
+import { SUF, modo } from '../core/perfiles.js';
 import * as store from '../data/store.js';
 import { modulosEfectivos, prestaPlata } from '../data/esquema.js';
 import { registrarPantalla, ir, repintar } from '../ui/router.js';
@@ -17,7 +17,7 @@ import { abrirFormProducto } from './inventario.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 
 const pausa = () => new Promise((r) => setTimeout(r, 60)); // que una hoja termine de cerrarse antes de abrir la otra
-const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
+const esGoogle = () => modo() === 'google';
 const marcar = (cambios) => store.juntos((t) => t.ajustes({ pasos: { ...store.ajustes().pasos, ...cambios } }));
 
 function misPasos() {

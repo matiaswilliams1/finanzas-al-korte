@@ -1,7 +1,7 @@
 // Finanzas al Korte — arranque: service worker, modo, módulos, store, sincronización, barra y navegación dinámica.
 import * as store from './data/store.js';
 import * as db from './data/db.js';
-import { ACTIVO, lista, nombreActivo, anotar, tocaPasar, yaPaso } from './core/perfiles.js';
+import { ACTIVO, lista, nombreActivo, anotar, tocaPasar, yaPaso, modo, repartirCuenta, quitar, elegir } from './core/perfiles.js';
 import { abrirPerfiles } from './screens/perfiles.js';
 import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
@@ -161,12 +161,13 @@ async function bautizar() {
 }
 
 function perfilElegido() {
-  const modo = localStorage.getItem('finanzas-al-korte.modo'), correo = auth.sesionGuardada()?.email;
-  return modo === 'local' ? 'local' : modo === 'google' && correo ? `g:${correo}` : null;
+  const m = modo(), correo = auth.sesionGuardada()?.email;
+  return m === 'local' ? 'local' : m === 'google' && correo ? `g:${correo}` : null;
 }
 
 async function arrancar() {
   registrarSW();
+  repartirCuenta();
   await candado.alAbrir($('#vista'));
   const perfil = perfilElegido();
   const recien = sessionStorage.getItem('finanzas-al-korte.sin-cuenta'); // se acaba de tocar «Usar sin cuenta»: solo esa vez se sigue derecho
@@ -208,6 +209,21 @@ async function arrancar() {
     iniciarRouter({ inicial: 'entrada' });
     return;
   }
+
+  // Un negocio borrado (aquí o en otro aparato) al que ya no le falta nada por subir: se saca de este aparato.
+  if (ACTIVO && store.ajustes().borrado && !store.hayAnotado() && !store.pendientes()) {
+    sessionStorage.setItem('finanzas-al-korte.aviso', `«${nombreActivo()}» se borró y ya no sale en este aparato`);
+    auth.soltarCuenta();
+    quitar(ACTIVO);
+    elegir('');
+    history.replaceState(null, '', `${location.pathname}${location.search}#/inicio`);
+    location.reload();
+    return;
+  }
+  const aviso = sessionStorage.getItem('finanzas-al-korte.aviso');
+  if (aviso) { sessionStorage.removeItem('finanzas-al-korte.aviso'); toast(aviso, { duracion: 6000 }); }
+  // La pantalla de entrada no es para quien ya escogió cómo usarla.
+  if (location.hash === '#/entrada') history.replaceState(null, '', `${location.pathname}${location.search}#/inicio`);
 
   import('./screens/clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {});
   sync.iniciar();

@@ -1,4 +1,5 @@
 // «Mi negocio»: el Capital General, cuenta por cuenta, y la cartera con todos los que deben.
+import { modo } from '../core/perfiles.js';
 import { registrarPantalla, ir, repintar, alEntrar } from '../ui/router.js';
 import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
@@ -137,7 +138,7 @@ function esperarGoogle(cont) {
 }
 
 function avisoCopia() {
-  const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
+  const google = modo() === 'google';
   // Solo existe en iPhone: false = abierta en el navegador, no instalada.
   if (navigator.standalone === false && !google) return html`<div class="banner banner--alerta pila pila--chica">
     <span>Ojo: el iPhone puede borrar lo que anotes aquí si pasas 7 días sin abrir la app.</span>

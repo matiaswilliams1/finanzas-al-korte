@@ -87,6 +87,9 @@ export async function buscarArchivoDatos(token, carpetaId) {
 export const otrosPerfiles = async (token, carpetaId) => (await buscar(token, `'${comilla(carpetaId)}' in parents and trashed=false`, 'id,name', 100))
   .map((f) => ({ archivoId: f.id, id: deArchivo(f.name || '') })).filter((f) => f.id);
 
+/** El negocio principal que hay guardado en la carpeta, si lo hay. */
+export const buscarPrincipal = async (token, carpetaId) => (await buscar(token, `name='${archivoDe('')}' and '${comilla(carpetaId)}' in parents and trashed=false`))[0]?.id;
+
 // El archivo con el que este aparato ya se juntó.
 export const archivoUnido = () => leerCache().archivoId;
 export const recordarUnido = (archivoId) => guardarCache({ archivoId });

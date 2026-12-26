@@ -1,6 +1,7 @@
 // Google Identity Services (token en el navegador). Permiso único: drive.file.
 import { GOOGLE_CLIENT_ID } from '../../config.js';
 import { pedir } from '../ui/nativo.js';
+import { ACTIVO, SUF, lista, deNegocio } from '../core/perfiles.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 let cliente = null;
@@ -82,12 +83,12 @@ async function pedirToken(prompt) {
 // `de`: el correo al que pertenece. Si en otra pestaña se entra con otra cuenta, este permiso ya no sirve: llevaría los datos de una al Drive de la otra.
 function guardarToken(r, de) {
   actual = { valor: r.access_token, expira: Date.now() + (Number(r.expires_in) || 3600) * 1000, scope: String(r.scope || ''), de, app: GOOGLE_CLIENT_ID };
-  try { sessionStorage.setItem('finanzas-al-korte.token', JSON.stringify(actual)); } catch { /* sin almacenamiento: queda solo en memoria */ }
+  try { sessionStorage.setItem('finanzas-al-korte.token' + SUF, JSON.stringify(actual)); } catch { /* sin almacenamiento: queda solo en memoria */ }
   return actual.valor;
 }
 
 export function token() {
-  if (!actual) { try { actual = JSON.parse(sessionStorage.getItem('finanzas-al-korte.token')); } catch { actual = null; } }
+  if (!actual) { try { actual = JSON.parse(sessionStorage.getItem('finanzas-al-korte.token' + SUF)); } catch { actual = null; } }
   return actual && actual.expira - Date.now() > 60000 && actual.de === sesionGuardada()?.email && actual.app === GOOGLE_CLIENT_ID ? actual.valor : null;
 }
 
@@ -116,9 +117,13 @@ export async function renovarCallado() {
   try { await renovar({ callado: true }); return true; } catch (e) { if (e.status === 0) throw e; return false; }
 }
 
-export function sesionGuardada() {
-  try { return JSON.parse(localStorage.getItem('finanzas-al-korte.sesion')); } catch { return null; }
+/** La cuenta de un negocio; sin decir cuál, la del que está abierto. */
+export function sesionGuardada(id) {
+  try { return JSON.parse(localStorage.getItem(deNegocio('finanzas-al-korte.sesion', id))); } catch { return null; }
 }
+
+/** Los negocios de este aparato que están en esa cuenta. */
+export const negociosDe = (correo) => lista().filter((p) => correo && sesionGuardada(p.id)?.email === correo);
 
 // Llamar SOLO desde un toque del usuario (los navegadores bloquean la ventana si no).
 export async function iniciarSesion() {
@@ -131,8 +136,8 @@ export async function iniciarSesion() {
   const u = (await r.json()).user || {};
   const sesion = { email: String(u.emailAddress || '').toLowerCase(), nombre: u.displayName || u.emailAddress || '' };
   if (!sesion.email) throw new Error('No se pudo saber tu correo de Google');
-  if (sesionGuardada()?.email !== sesion.email) localStorage.removeItem('finanzas-al-korte.drive');
-  localStorage.setItem('finanzas-al-korte.sesion', JSON.stringify(sesion));
+  if (sesionGuardada()?.email !== sesion.email) localStorage.removeItem('finanzas-al-korte.drive' + SUF);
+  localStorage.setItem('finanzas-al-korte.sesion' + SUF, JSON.stringify(sesion));
   guardarToken(permiso, sesion.email);
   return sesion;
 }
@@ -141,15 +146,27 @@ export async function iniciarSesion() {
 export function olvidarToken() {
   vencido = actual?.valor || null;
   actual = null;
-  try { sessionStorage.removeItem('finanzas-al-korte.token'); } catch { /* nada que borrar */ }
+  try { sessionStorage.removeItem('finanzas-al-korte.token' + SUF); } catch { /* nada que borrar */ }
 }
 
 // No se revoca el permiso en Google: es por identificador, y otras apps del mismo dueño lo comparten. El token se olvida y vence solo.
+// Se sale de esa cuenta en este aparato: en todos los negocios que la usan. Los de otra cuenta siguen conectados.
 export function cerrarSesion() {
-  pedir?.('google-salir', { correo: sesionGuardada()?.email || '' }).catch(() => {});
+  const correo = sesionGuardada()?.email || '';
+  pedir?.('google-salir', { correo }).catch(() => {});
   olvidarToken();
-  localStorage.removeItem('finanzas-al-korte.ultimaSync'); // era de esta cuenta, no de la próxima
-  localStorage.removeItem('finanzas-al-korte.sesion');
-  localStorage.removeItem('finanzas-al-korte.modo');
-  localStorage.removeItem('finanzas-al-korte.drive');
+  for (const id of new Set([ACTIVO, ...negociosDe(correo).map((p) => p.id)])) {
+    if (correo) localStorage.setItem(deNegocio('finanzas-al-korte.antes', id), correo); // para avisar si vuelve con otra
+    // `ultimaSync` era de esta cuenta, no de la próxima
+    for (const k of ['ultimaSync', 'sesion', 'modo', 'drive']) localStorage.removeItem(deNegocio('finanzas-al-korte.' + k, id));
+  }
+}
+
+/** El negocio abierto se va de este aparato, o no se queda con esa cuenta. Si ningún otro la usa, también se suelta el permiso guardado. */
+export function soltarCuenta() {
+  const correo = sesionGuardada()?.email;
+  actual = null;
+  try { sessionStorage.removeItem('finanzas-al-korte.token' + SUF); } catch { /* nada que borrar */ }
+  for (const k of ['sesion', 'drive', 'ultimaSync']) localStorage.removeItem(deNegocio('finanzas-al-korte.' + k));
+  if (correo && !negociosDe(correo).length) pedir?.('google-salir', { correo }).catch(() => {});
 }
