@@ -4,6 +4,7 @@ import { unirDocumentos, sinCuentasRepetidas, traeAlgo } from './union.js';
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as drive from './drive.js';
+import { SUF, lista, anotar } from '../core/perfiles.js';
 
 let est = { tipo: 'local', pendientes: 0, ultima: null, mensaje: 'Solo en este aparato' };
 const oyentes = new Set();
@@ -44,6 +45,16 @@ const esLocal = () => localStorage.getItem('finanzas-al-korte.modo') !== 'google
 /** ¿Ya se sabe qué hay guardado? Con Google, antes de la primera respuesta podría haber datos de otro aparato. */
 export const yaBusco = () => esLocal() || !!store.vistoEnDrive() || ['sincronizado', 'pendiente'].includes(est.tipo);
 
+// Negocios creados en otro aparato: se anotan aquí para poder abrirlos.
+async function descubrir(token, carpetaId) {
+  const conocidos = new Set(lista().map((p) => p.id));
+  for (const f of await drive.otrosPerfiles(token, carpetaId)) {
+    if (conocidos.has(f.id)) continue;
+    const nombre = (await drive.descargarDatos(token, f.archivoId))?.ajustes?.negocio;
+    if (nombre) anotar(f.id, String(nombre).slice(0, 24));
+  }
+}
+
 async function flujo(token) {
   let { carpetaId, fotosId } = await drive.asegurarCarpetas(token, store.volverASubirFotos);
   let archivo = await drive.buscarArchivoDatos(token, carpetaId);
@@ -70,7 +81,7 @@ async function flujo(token) {
       try {
         remoto = migrar(await drive.descargarDatos(token, archivo.id));
         // Primera unión de este aparato con ese archivo: la «Efectivo» recién creada aquí no se suma a la que ya estaba.
-        const primera = !localStorage.getItem('finanzas-al-korte.ultimaSync') || drive.archivoUnido() !== archivo.id;
+        const primera = !localStorage.getItem('finanzas-al-korte.ultimaSync' + SUF) || drive.archivoUnido() !== archivo.id;
         const aqui = migrar(JSON.parse(local.texto));
         candidato = unirDocumentos(primera ? sinCuentasRepetidas(aqui, remoto) : aqui, remoto);
       } catch (e) {
@@ -93,6 +104,7 @@ async function flujo(token) {
     if (mio) await drive.borrarArchivo(token, mio.id); // ya va junto en el otro
   }
   drive.recordarUnido(archivo.id);
+  await descubrir(token, carpetaId).catch(() => {}); // si falla, se vuelve a mirar la próxima vez
   await store.limpiarPendientes(local.pendientes, { id: archivo.id, version });
   for (const f of await store.fotosPorSubir()) {
     const blob = await store.blobFoto(f.id);
@@ -131,7 +143,7 @@ async function una({ interactivo = false } = {}) {
       await flujo(auth.token());
     }
     const iso = new Date().toISOString();
-    try { localStorage.setItem('finanzas-al-korte.ultimaSync', iso); } catch { /* sin almacenamiento */ }
+    try { localStorage.setItem('finanzas-al-korte.ultimaSync' + SUF, iso); } catch { /* sin almacenamiento */ }
     fijar(store.pendientes() > 0 ? 'pendiente' : 'sincronizado', { ultima: iso });
   } catch (e) {
     // migrar() lanza «versión más nueva» si Drive trae datos de una versión mayor

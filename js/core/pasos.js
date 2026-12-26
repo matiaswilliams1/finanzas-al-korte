@@ -19,7 +19,7 @@ const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
  * [{ clave, titulo, listo, texto }]. `estado` = lo que no está en los datos: { vende, google, copia, instalada, visto, nadieDebe, iphone }.
  * `iphone`: abierta en Safari y sin Google. Instalarla va primero, porque lo anotado ahí no pasa solo y se puede borrar.
  */
-export function pasos(datos, { vende = true, google = false, copia = false, instalada = false, visto = false, nadieDebe = false, iphone = false } = {}) {
+export function pasos(datos, { vende = true, presta = true, google = false, copia = false, instalada = false, visto = false, nadieDebe = false, iphone = false } = {}) {
   const cuentas = vivos(datos.cuentas).filter((c) => !c.archivada);
   const sinPoner = cuentas.filter((c) => c.saldoPorPoner);
   const productos = vivos(datos.productos).filter((p) => !p.archivado), porCompletar = productosPorCompletar(datos).filter((x) => x.falta.length);
@@ -31,7 +31,7 @@ export function pasos(datos, { vende = true, google = false, copia = false, inst
       sinPoner.length ? `Falta poner cuánto hay en ${sinPoner.map((c) => c.nombre).join(', ')}` : 'Cuánto tienes en efectivo y en cada banco'),
     vende && paso('productos', 'Tus productos', productos.length && !porCompletar.length, `${cuantos(productos.length, 'producto', 'productos')} con costo y precio`,
       productos.length ? `A ${porCompletar.length} de ${productos.length} ${porCompletar.length === 1 ? 'le' : 'les'} falta algo: costo o precio` : 'Qué vendes, cuántos tienes y qué te cuesta'),
-    paso('deudas', 'Quién te debe hoy', deudas || nadieDebe, deudas ? 'Ya está en tu cartera. Agrega más si te faltan' : 'Nadie te debe por ahora', 'Los préstamos y ventas que ya tienes en la calle'),
+    paso('deudas', 'Quién te debe hoy', deudas || nadieDebe, deudas ? 'Ya está en tu cartera. Agrega más si te faltan' : 'Nadie te debe por ahora', presta ? 'Los préstamos y ventas que ya tienes en la calle' : 'Las ventas que todavía no te han pagado'),
     // Sale siempre, para que el total de pasos no cambie a mitad de camino.
     paso('celulares', 'El celular de tus clientes', !sinCelular && (clientes || nadieDebe), 'Ya puedes mandarles su cuenta por WhatsApp',
       sinCelular ? `A ${cuantos(sinCelular, 'cliente le falta', 'clientes les falta')}. Así ${sinCelular === 1 ? 'le' : 'les'} mandas su cuenta por WhatsApp` : 'Para mandarles su cuenta por WhatsApp'),

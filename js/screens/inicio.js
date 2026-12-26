@@ -3,7 +3,7 @@ import { registrarPantalla, ir, repintar, alEntrar } from '../ui/router.js';
 import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
-import { estadoGuia, modulosEfectivos } from '../data/esquema.js';
+import { estadoGuia, modulosEfectivos, prestaPlata } from '../data/esquema.js';
 import { hoy, formatoCorto } from '../core/fechas.js';
 import { formatoPesos as $p } from '../core/dinero.js';
 import { capitalTotal, saldosCuentas, unaVez } from '../core/capital.js';
@@ -178,6 +178,10 @@ function filaCliente(d, p, h, cobro) {
   </div>`;
 }
 
+// Para empezar una deuda: prestando o, en un negocio que solo vende, vendiendo.
+const botonDeuda = (d) => (prestaPlata(d.ajustes) ? boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })
+  : boton('Nueva venta', { bloque: true, attrs: { 'data-accion': 'venta' } }));
+
 registrarPantalla('inicio', {
   titulo: 'Mi negocio',
   pestaña: 'inicio',
@@ -190,9 +194,9 @@ registrarPantalla('inicio', {
       if (estadoGuia(store.ajustes(), d) === 'mostrar') { ir('guia', {}, { reemplaza: true }); return undefined; }
       montar(cont, html`<div class="vacia">
         <div class="vacia__titulo">Tu negocio, en una sola parte</div>
-        <p class="vacia__texto">Anota a quién le prestas y aquí ves tu capital y quién te debe.</p>
+        <p class="vacia__texto">Anota ${prestaPlata(d.ajustes) ? 'a quién le prestas' : 'lo que vendes'} y aquí ves tu capital y quién te debe.</p>
         <div class="pila">
-          ${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}
+          ${botonDeuda(d)}
           ${boton('Agregar mis cuentas', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuenta' } })}
           ${boton('Pegar mi lista', { variante: 'texto', bloque: true, attrs: { 'data-accion': 'importar' } })}
         </div></div>`);
@@ -219,7 +223,7 @@ registrarPantalla('inicio', {
           </div>
           ${d.clientes.length > 8 ? html`<input type="search" class="campo__control" data-buscar placeholder="Buscar cliente" aria-label="Buscar cliente" value="${busqueda}">` : ''}
           ${n ? html`<div class="lista">${filas.map(({ p, cobro }) => filaCliente(d, p, h, cobro))}</div>`
-            : html`<p class="texto-2">${abonosDeHoy(d, h) > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(abonosDeHoy(d, h))}. Nadie te debe.` : 'Nadie te debe.'}</p>${boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}`}
+            : html`<p class="texto-2">${abonosDeHoy(d, h) > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(abonosDeHoy(d, h))}. Nadie te debe.` : 'Nadie te debe.'}</p>${botonDeuda(d)}`}
           <p class="texto-2" data-nadie hidden>No hay ningún cliente con ese nombre</p>
           ${sinDeuda.length ? html`<details class="detalles bi-otras"><summary>Ver clientes que no deben (${sinDeuda.length})</summary>
             <div class="lista">${sinDeuda.map((c) => fila({ titulo: c.nombre, ruta: `cliente?id=${c.id}`, attrs: { 'data-nombre': sinTildes(c.nombre) } }))}</div></details>` : ''}
@@ -263,6 +267,7 @@ registrarPantalla('inicio', {
       const a = el.dataset.accion;
       try {
         if (a === 'prestamo') await abrirFormPrestamo();
+        else if (a === 'venta') await (await import('./inventario.js')).abrirVenta();
         else if (a === 'cuenta') await abrirFormCuenta();
         else if (a === 'importar') ir('importar');
         else if (a === 'cuadrar') await abrirCierre();

@@ -5,7 +5,7 @@ import { registrarPantalla, ir, salir, alEntrar } from '../ui/router.js';
 import { ayuda } from '../ui/ayuda.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
 import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
-import { nuevoId } from '../data/esquema.js';
+import { nuevoId, prestaPlata } from '../data/esquema.js';
 import { normalizarNombre, moraImportar } from '../core/nota.js';
 import { calcularPorcentaje, calcularTotal, calcularCuota, validarPrestamo, cronograma, fechaCierre, estadoPrestamo, crearPago } from '../core/prestamos.js';
 import * as anotar from '../core/anotar.js';
@@ -555,7 +555,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
   const d = store.datos();
   const hoyF = hoy();
   const productos = ordenVenta(d.productos.filter((p) => !p.archivado), d.movInventario, hoyF);
-  if (!productos.length) { toast('Agrega el producto. ¿Solo un fiado? Toca «Presté» y «Ya me debía».', { tipo: 'info', duracion: 8000 }); return abrirFormProducto(); }
+  if (!productos.length) { toast(prestaPlata(store.ajustes()) ? 'Agrega el producto. ¿Solo un fiado? Toca «Presté» y «Ya me debía».' : 'Primero agrega el producto.', { tipo: 'info', duracion: 8000 }); return abrirFormProducto(); }
   const aj = { ...store.ajustes(), moraDefecto: moraImportar(store.ajustes()) }; // recargo solo si la persona lo escogió: esta ventana no lo muestra
   const cuentas = opcionesCuentas(d);
   const prodIni = productos.find((p) => p.id === productoId) || ultimoVendido(productos, d.movInventario) || siguienteProducto(productos, d.movInventario, []);

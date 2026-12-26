@@ -7,7 +7,7 @@ import { pintarRecibo } from '../ui/recibo.js';
 import { recibo } from '../core/recibo.js';
 import { enlaceWhatsApp, enlaceWhatsAppLibre, leerCelular, nombreSaludo } from '../core/clientes.js';
 import { hoy } from '../core/fechas.js';
-import { guardarFotoProducto } from './fotos.js';
+import { guardarFotoProducto, comprimirImagen } from './fotos.js';
 
 const aBlob = (lienzo, tipo) => new Promise((ok, mal) => lienzo.toBlob((b) => (b ? ok(b) : mal(new Error('Sin imagen'))), tipo, 0.92));
 const sinTildes = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -18,6 +18,7 @@ export function abrirEnviar(clienteId, mensajes) {
   let m = mensajes[0];
   let turno = 0; // solo pinta la última opción que se escogió
   let url = ''; let listo = null; // { archivo, png, compartir }
+  let entrega = null; // id de la foto tomada al entregar
   const liberar = () => { if (url) URL.revokeObjectURL(url); url = ''; listo = null; };
   let telefono = c?.telefono;
   const sinCelular = !!c && !enlaceWhatsApp(c.telefono, '');
@@ -29,6 +30,7 @@ export function abrirEnviar(clienteId, mensajes) {
       ${mensajes.length > 1 ? html`<div class="ev-opciones">${segmentado({ nombre: 'que', etiqueta: 'Qué mandarle', valor: m.clave, opciones: mensajes.map((x) => ({ valor: x.clave, texto: x.titulo })) })}</div>` : ''}
       ${sinCelular ? campoTexto({ nombre: 'celular', etiqueta: `Celular de ${nombreSaludo(c.nombre, c.trato)}`, tipo: 'tel', placeholder: '300 123 4567', ayuda: 'No lo tienes anotado. Escríbelo y queda guardado' }) : ''}
       <p class="texto-2" data-armando role="status"></p>
+      ${m.ref.entrega ? '' : html`<label class="btn btn--secundario btn--bloque ng-subir"><span data-entrega-rotulo>Tomar foto de la entrega</span><input type="file" accept="image/*" capture="environment" data-entrega aria-label="Tomar foto de la entrega"></label>`}
       <img class="ev-img" data-img alt="" hidden>
       <div class="ev-foto" data-falta></div>
       <div data-imprimir>${boton('Imprimir o guardar PDF', { variante: 'texto', bloque: true })}</div>
@@ -41,7 +43,7 @@ export function abrirEnviar(clienteId, mensajes) {
       const img = $('[data-img]', el), armando = $('[data-armando]', el), falta = $('[data-falta]', el), principal = $('[data-principal]', el), imprimir = $('[data-imprimir]', el);
       const tactil = matchMedia('(pointer: coarse)').matches;
       const rotulo = (compartir) => {
-        principal.textContent = compartir ? 'Enviar imagen' : 'Copiar imagen y abrir WhatsApp';
+        principal.textContent = !compartir ? 'Copiar imagen y abrir WhatsApp' : entrega || m.ref.entrega ? 'Enviar prueba de entrega' : 'Enviar imagen';
         $('[data-ayuda]', el).textContent = compartir
           ? `${enAndroid ? 'Va' : `En WhatsApp, escoge ${c ? `a ${nombreSaludo(c.nombre, c.trato)}` : 'el chat'}: va`} la imagen con el mensaje.` // en el APK se abre de una vez el chat
           : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`;
@@ -73,7 +75,7 @@ export function abrirEnviar(clienteId, mensajes) {
         $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, m.texto);
         try {
           const r = recibo(store.datos(), m.ref, hoy());
-          const lienzo = await pintarRecibo(r, store.urlFoto);
+          const lienzo = await pintarRecibo(r, store.urlFoto, m.ref.entrega || entrega);
           const jpg = await aBlob(lienzo, 'image/jpeg');
           const archivo = new File([jpg], `${m.clave}-${sinTildes(c?.nombre || '') || 'recibo'}.jpg`, { type: 'image/jpeg' });
           const compartir = enAndroid || (tactil && !!navigator.canShare?.({ files: [archivo] }));
@@ -96,6 +98,19 @@ export function abrirEnviar(clienteId, mensajes) {
         el.dispatchEvent(new Event('hoja:limpia')); // aquí no hay nada que perder al cerrar
         const inp = ev.target;
         if (inp.name === 'que') { m = mensajes.find((x) => x.clave === inp.value); mostrar(); return; }
+        if (inp.hasAttribute('data-entrega')) {
+          const archivo = inp.files?.[0];
+          if (!archivo) return;
+          try {
+            const datos = { clienteId: c?.id || null, tipo: 'entrega', fecha: hoy(), nota: ['cobro', 'cuenta'].includes(m.clave) ? '' : m.titulo };
+            entrega = (await store.guardarFoto(await comprimirImagen(archivo, 1080), datos, entrega ? [{ id: entrega }] : [])).id;
+            $('[data-entrega-rotulo]', el).textContent = 'Cambiar la foto de la entrega';
+            toast('Foto guardada como evidencia', { tipo: 'ok' });
+            if (el.isConnected) mostrar();
+          } catch { toast('No se pudo guardar la foto', { tipo: 'error' }); }
+          inp.value = '';
+          return;
+        }
         if (!inp.dataset.producto || !inp.files?.[0]) return;
         try {
           await guardarFotoProducto(inp.dataset.producto, inp.files[0]);

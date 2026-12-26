@@ -1,11 +1,13 @@
 // Ajustes: la cuenta de Google, la pantalla, el recordatorio y la copia de los datos.
 import { registrarPantalla, ir, enTurno } from '../ui/router.js';
-import { html, montar, delegar, boton, fila, campoTexto, confirmar, toast, $, recargar } from '../ui/ui.js';
+import { html, montar, delegar, boton, fila, campoTexto, segmentado, confirmar, toast, $, recargar } from '../ui/ui.js';
+import { SUF, nombreActivo, anotarPorPasar, elegir } from '../core/perfiles.js';
+import { abrirPerfiles } from './perfiles.js';
 import { conSonido, ponerSonido } from '../ui/sonido.js';
 import * as store from '../data/store.js';
 import * as auth from '../data/auth.js';
 import * as sync from '../data/sync.js';
-import { modulosEfectivos } from '../data/esquema.js';
+import { OFICIOS, modulosDe, oficioDe } from '../data/esquema.js';
 import { hoy, formatoFecha } from '../core/fechas.js';
 import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
@@ -13,11 +15,11 @@ import { pedir, enBase64 } from '../ui/nativo.js';
 import { guardarCopia, recuperar } from './copia.js';
 import { cambiarPin, sacarPin, pintarSeguridad } from './candado.js';
 
-const VERSION_APP = '5.3'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '5.4'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
-  const iso = localStorage.getItem('finanzas-al-korte.ultimaSync');
+  const iso = localStorage.getItem('finanzas-al-korte.ultimaSync' + SUF);
   if (!iso) return 'Todavía no se ha guardado en Google.';
   const t = new Date(iso);
   const hora = t.toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' });
@@ -28,6 +30,7 @@ async function entrarConGoogle(el) {
   el.disabled = true;
   try {
     const sesion = await auth.iniciarSesion();
+    anotarPorPasar(`g:${sesion.email}`);
     await store.pasarA(`g:${sesion.email}`, () => localStorage.setItem('finanzas-al-korte.modo', 'google'));
     recargar();
   } catch (e) {
@@ -45,6 +48,7 @@ async function cerrarSesion() {
   });
   if (!ok) return;
   auth.cerrarSesion();
+  elegir(''); // quien entre después empieza en el principal
   aLaEntrada();
 }
 
@@ -65,7 +69,7 @@ async function borrarTodo() {
   if (!ok) return;
   if (hay && !(await guardarCopia())) { toast('No se borró nada: primero guarda la copia', { tipo: 'error', duracion: 6000 }); return; }
   await store.borrarTodo();
-  localStorage.removeItem('finanzas-al-korte.copia'); // si no, Primeros pasos diría que lo nuevo ya tiene copia
+  localStorage.removeItem('finanzas-al-korte.copia' + SUF); // si no, Primeros pasos diría que lo nuevo ya tiene copia
   await import('./clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {}); // antes de salir: si después entra con Google, la base de aquí no se vuelve a abrir
   await import('./importar.js').then((m) => m.guardarTexto('')).catch(() => {}); // la lista pegada sin guardar
   if (esGoogle()) ir('guia', {}, { reemplaza: true }); else aLaEntrada();
@@ -82,6 +86,14 @@ registrarPantalla('ajustes', {
     const interruptor = (clave, titulo, ayuda, activo) => html`<label class="rc-letra"><span><span class="negrita">${titulo}</span><span class="campo__ayuda">${ayuda}</span></span><input type="checkbox" role="switch" data-ajuste="${clave}" aria-label="${titulo}"${activo ? ' checked' : ''}></label>`;
     montar(cont, html`<div class="pila pila--grande">
       <div class="lista">${fila({ titulo: 'Primeros pasos', subtitulo: 'Lo que falta por llenar y cómo se usa', ruta: 'pasos' })}</div>
+      <section class="pila pila--chica">
+        <h2 class="seccion-titulo">Perfiles</h2>
+        <div class="tarjeta pila">
+          <p class="texto-2">Cada negocio con sus cuentas aparte. Ahora estás en <strong>${nombreActivo()}</strong>.</p>
+          <div data-ajuste="hace">${segmentado({ nombre: 'hace', etiqueta: '¿Qué haces en este negocio?', valor: oficioDe(aj), opciones: OFICIOS })}</div>
+          ${boton('Cambiar o crear perfil', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'perfiles' } })}
+        </div>
+      </section>
       <section class="pila pila--chica">
         <h2 class="seccion-titulo">Cuenta de Google</h2>
         <div class="tarjeta pila">
@@ -102,7 +114,6 @@ registrarPantalla('ajustes', {
         <h2 class="seccion-titulo">Pantalla</h2>
         <div class="tarjeta pila">
           ${interruptor('letraGrande', 'Letra grande', 'Agranda los textos de toda la app.', aj.letraGrande)}
-          ${interruptor('inventario', 'Usar inventario', 'Para los productos que vendes.', modulosEfectivos(aj, d).has('compraventa'))}
           ${interruptor('sonido', 'Sonidos', 'Solo cuando anotas plata, cuando alguien termina de pagarte o si algo falla. Con el celular en silencio no suena.', conSonido())}
         </div>
       </section>
@@ -139,6 +150,7 @@ registrarPantalla('ajustes', {
       entrar: (el) => entrarConGoogle(el),
       pin: () => cambiarPin().then(seguridad),
       'sin-pin': () => sacarPin().then(seguridad),
+      perfiles: () => abrirPerfiles(recargar),
       salir: () => cerrarSesion(),
       copia: () => guardarCopia(),
       recuperar: () => $('[data-ajuste="archivo"]', cont).click(),
@@ -159,7 +171,7 @@ registrarPantalla('ajustes', {
       archivo: async (el) => { const f = el.files?.[0]; el.value = ''; if (f) await recuperar(f); },
       letraGrande: (el) => store.guardarAjustes({ letraGrande: el.checked }), // app.js la aplica al guardarse
       sonido: async (el) => ponerSonido(el.checked),
-      inventario: (el) => store.guardarAjustes({ modulos: { prestamos: true, compraventa: el.checked } }),
+      hace: (el) => store.guardarAjustes({ modulos: modulosDe($('input:checked', el).value) }),
       hora: async (el) => { await store.guardarAjustes({ horaRecordatorio: el.value || null }); toast(el.value ? 'Hora guardada' : 'Recordatorio apagado', { tipo: 'ok' }); },
     };
     const quitar = [

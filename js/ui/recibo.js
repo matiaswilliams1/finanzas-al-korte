@@ -1,6 +1,7 @@
 // Pinta la imagen que se le manda al cliente: la foto de lo que compró y su cuenta (core/recibo.js dice qué lleva).
 // Se entiende sola: hay celulares que envían la imagen sin el mensaje.
 import { formatoPesos } from '../core/dinero.js';
+import { ACTIVO, nombreActivo } from '../core/perfiles.js';
 import { formatoCorto } from '../core/fechas.js';
 
 const ANCHO = 1080, M = 64, DER = ANCHO - M;
@@ -20,11 +21,11 @@ async function imagen(url) {
 }
 
 /** `r` = recibo() · `urlDe(fotoId)` = dirección de la foto. Devuelve un <canvas> de 1080 de ancho. */
-export async function pintarRecibo(r, urlDe) {
+export async function pintarRecibo(r, urlDe, entregaId = null) {
   // shortcut: 8 renglones con foto y el resto junto; subir si algún día venden lotes más largos.
   const resto = r.cosas.length > 8 ? r.cosas.slice(7) : [];
   const cosas = resto.length ? r.cosas.slice(0, 7) : r.cosas;
-  const [logo, ...fotos] = await Promise.all([imagen('icons/logo.webp'), ...cosas.map((c) => (c.fotoId ? imagen(urlDe(c.fotoId)) : null))]);
+  const [logo, entrega, ...fotos] = await Promise.all([ACTIVO ? null : imagen('icons/logo.webp'), entregaId ? imagen(urlDe(entregaId)) : null, ...cosas.map((c) => (c.fotoId ? imagen(urlDe(c.fotoId)) : null))]);
   const lado = !fotos.some(Boolean) ? 120 : [340, 230][cosas.length - 1] || 160;
 
   const lienzo = document.createElement('canvas');
@@ -58,6 +59,7 @@ export async function pintarRecibo(r, urlDe) {
     x.fillStyle = '#fff'; x.fillRect(0, 0, ANCHO, lienzo.height);
     x.fillStyle = NEGRO; x.fillRect(0, 0, ANCHO, 208);
     if (logo) x.drawImage(logo, M - 12, 34, 396, 396 * logo.naturalHeight / logo.naturalWidth);
+    else if (ACTIVO) decir(nombreActivo(), M, 128, { tam: 60, peso: 800, color: '#fff', max: 500 });
     decir(r.titulo, DER, 104, { tam: 54, peso: 700, color: '#fff', max: 520, der: true });
     decir(conAnio(r.fecha), DER, 156, { tam: 36, color: PLATA, der: true, max: 520 });
     // La rayita roja, blanca y azul del logo, con cortes secos.
@@ -114,10 +116,12 @@ export async function pintarRecibo(r, urlDe) {
       y += 36;
     }
 
-    caja(M, y += 4, DER - M, 152, 28, r.total.valor && r.total.texto.startsWith('Saldo') ? NEGRO : AZUL);
-    decir(r.total.texto, M + 36, y + 90, { tam: 40, color: '#fff', max: 380 });
-    decir(formatoPesos(r.total.valor), DER - 36, y + 102, { tam: 78, peso: 700, color: '#fff', der: true, max: 480 });
-    y += 152;
+    if (r.total) {
+      caja(M, y += 4, DER - M, 152, 28, r.total.valor && r.total.texto.startsWith('Saldo') ? NEGRO : AZUL);
+      decir(r.total.texto, M + 36, y + 90, { tam: 40, color: '#fff', max: 380 });
+      decir(formatoPesos(r.total.valor), DER - 36, y + 102, { tam: 78, peso: 700, color: '#fff', der: true, max: 480 });
+      y += 152;
+    }
     if (r.nota) decir(r.nota, M, y += 62, { tam: 38, peso: 600 });
 
     const lista = (titulo, filas, pintarFila) => {
@@ -136,6 +140,14 @@ export async function pintarRecibo(r, urlDe) {
       decir(`${conAnio(f.fecha).replace(` ${r.fecha.slice(0, 4)}`, '')}${f.texto ? ` · ${f.texto}` : ''}`, M, y, { max: 560 });
       decir(formatoPesos(f.valor), DER, y, { tam: 40, peso: 600, color: AZUL, der: true, max: 360 });
     });
+    if (entrega) { // completa, sin recortar: es la prueba de la entrega
+      const proporcion = entrega.naturalHeight / entrega.naturalWidth, alto = Math.min((DER - M) * proporcion, 1000), ancho = alto / proporcion;
+      decir('Foto de la entrega', M, y += 84, { tam: 38, peso: 700 });
+      x.save(); x.beginPath(); x.roundRect((ANCHO - ancho) / 2, y += 28, ancho, alto, 28); x.clip();
+      x.drawImage(entrega, (ANCHO - ancho) / 2, y, ancho, alto);
+      x.restore();
+      y += alto;
+    }
     return y + 64;
   };
   lienzo.height = 100;

@@ -1,8 +1,11 @@
 // Finanzas al Korte — arranque: service worker, modo, módulos, store, sincronización, barra y navegación dinámica.
 import * as store from './data/store.js';
+import * as db from './data/db.js';
+import { ACTIVO, lista, nombreActivo, anotar, tocaPasar, yaPaso } from './core/perfiles.js';
+import { abrirPerfiles } from './screens/perfiles.js';
 import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
-import { estadoGuia } from './data/esquema.js';
+import { estadoGuia, COLECCIONES } from './data/esquema.js';
 import * as registro from './modulos/registro.js';
 import { iniciarRouter, alCambiarRuta, repintar, pintadas, atras, irPestana } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
@@ -45,6 +48,7 @@ function pintarEsqueleto(perfil) {
     <div class="barra__in">
       <button type="button" class="btn btn--texto btn--icono" id="btn-atras" aria-label="Volver" hidden>${icono('atras')}</button>
       <span class="logo" id="logo"><span>Finanzas al</span><img src="./icons/logo.webp" alt="Korte"></span>
+      ${perfil ? html`<button type="button" class="pill n-negocio" id="negocio" hidden></button>` : ''}
       <h1 class="barra__titulo" id="titulo-barra"></h1>
       ${perfil && perfil !== 'local' ? html`<button type="button" class="pill pill--off" id="indicador" hidden></button>` : ''}
       ${perfil ? html`<a class="btn btn--texto btn--icono n-boton-ajustes" id="btn-ajustes" href="#/ajustes" aria-label="Ajustes">${icono('engranaje')}</a>` : ''}
@@ -141,6 +145,21 @@ async function cargarTodo() {
   if (res[0].status === 'rejected' || res[1].status === 'rejected') throw new Error('no cargó la pantalla principal'); // sin «entrada» o «inicio» se vería vacía
 }
 
+// Con más de un negocio, arriba siempre se ve en cuál se está anotando.
+function pintarNegocio() {
+  const b = $('#negocio');
+  if (!b) return;
+  b.hidden = lista().length < 2;
+  b.textContent = `${nombreActivo()} ▾`;
+}
+
+// El nombre y la marca de cuál negocio es viajan con sus datos (y con sus copias); los de un perfil nuevo se escriben la primera vez.
+async function bautizar() {
+  const { negocio, negocioId } = store.ajustes();
+  if (negocio) anotar(ACTIVO, negocio);
+  if (ACTIVO && negocioId !== ACTIVO) await store.guardarAjustes({ negocio: negocio || nombreActivo(), negocioId: ACTIVO });
+}
+
 function perfilElegido() {
   const modo = localStorage.getItem('finanzas-al-korte.modo'), correo = auth.sesionGuardada()?.email;
   return modo === 'local' ? 'local' : modo === 'google' && correo ? `g:${correo}` : null;
@@ -153,14 +172,25 @@ async function arrancar() {
   const recien = sessionStorage.getItem('finanzas-al-korte.sin-cuenta'); // se acaba de tocar «Usar sin cuenta»: solo esa vez se sigue derecho
   sessionStorage.removeItem('finanzas-al-korte.sin-cuenta');
   // En otra pestaña se entró con otra cuenta o se salió: esta seguiría anotando donde ya nadie mira.
-  for (const [quien, evento] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) quien.addEventListener(evento, () => { if (document.visibilityState === 'visible' && perfilElegido() !== perfil) recargar(); });
+  for (const [quien, evento] of [[window, 'storage'], [window, 'pageshow'], [document, 'visibilitychange']]) quien.addEventListener(evento, () => { if (document.visibilityState === 'visible' && (perfilElegido() !== perfil || (localStorage.getItem('finanzas-al-korte.negocio') || '') !== ACTIVO)) recargar(); });
 
   await cargarTodo();
   pintarEsqueleto(perfil);
   conectarRutas();
 
   try {
-    if (perfil) await store.iniciar({ perfil });
+    // Si se entró con Google desde otro negocio, lo anotado sin cuenta en este pasa a la cuenta ahora que se abre.
+    const toca = !!perfil && tocaPasar(perfil);
+    if (toca && await db.existe('local')) {
+      await store.iniciar({ perfil: 'local' });
+      if (COLECCIONES.some((c) => store.datos()[c]?.length)) await store.pasarA(perfil, yaPaso, { soloVivo: true }).catch(() => store.iniciar({ perfil }));
+      else { yaPaso(); await store.iniciar({ perfil }); }
+    } else {
+      if (toca) yaPaso();
+      if (perfil) await store.iniciar({ perfil });
+    }
+    if (perfil) await bautizar();
+    pintarNegocio();
   } catch (e) {
     console.error('No se pudo abrir el almacenamiento:', e?.message);
     document.body.classList.add('sin-shell');
@@ -184,6 +214,8 @@ async function arrancar() {
   pintarIndicador(sync.estado());
   sync.suscribir(pintarIndicador);
   $('#indicador')?.addEventListener('click', subirAGoogle);
+  sync.suscribir(pintarNegocio); // puede llegar un negocio creado en otro aparato
+  $('#negocio')?.addEventListener('click', () => abrirPerfiles(pintarNegocio));
 
   const aplicarLetra = () => document.documentElement.classList.toggle('letra-grande', !!store.ajustes()?.letraGrande);
   aplicarLetra();

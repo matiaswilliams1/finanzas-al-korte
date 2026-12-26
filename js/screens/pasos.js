@@ -1,6 +1,7 @@
 // Primeros pasos: lo que falta para dejar la app lista y cómo se usa. Cada paso abre el formulario de siempre.
+import { SUF } from '../core/perfiles.js';
 import * as store from '../data/store.js';
-import { modulosEfectivos } from '../data/esquema.js';
+import { modulosEfectivos, prestaPlata } from '../data/esquema.js';
 import { registrarPantalla, ir, repintar } from '../ui/router.js';
 import { html, montar, delegar, boton, fila, icono, campoTexto, errorCampo, abrirHoja, toast, $ } from '../ui/ui.js';
 import { pintarRecibo } from '../ui/recibo.js';
@@ -22,7 +23,7 @@ const marcar = (cambios) => store.juntos((t) => t.ajustes({ pasos: { ...store.aj
 function misPasos() {
   const aj = store.ajustes();
   return pasos(store.datos(), {
-    vende: modulosEfectivos(aj).has('compraventa'), google: esGoogle(), copia: !!localStorage.getItem('finanzas-al-korte.copia'),
+    vende: modulosEfectivos(aj).has('compraventa'), presta: prestaPlata(aj), google: esGoogle(), copia: !!localStorage.getItem('finanzas-al-korte.copia' + SUF),
     instalada: instalada(),
     visto: !!aj.pasos?.visto, nadieDebe: !!aj.pasos?.nadieDebe, iphone: navigator.standalone === false && !esGoogle(),
   });
@@ -151,7 +152,7 @@ const capital = (dentro) => html`<div class="capital">${dentro}</div>`;
 // [título, qué hacer, cómo se ve]. Los nombres de los botones son los de la app: lo revisa tests/pasos.test.js.
 export const LECCIONES = [
   ['Todo empieza en «+ Anotar»', 'Está en todas las pantallas. Tócalo y escoge qué pasó.',
-    () => html`<span class="btn btn--primario btn--bloque">+ Anotar</span><div class="pasos__que">${['Me abonaron', 'Presté', 'Vendí', 'Gasté'].map((t) => html`<span class="an-op">${t}</span>`)}</div>`],
+    () => html`<span class="btn btn--primario btn--bloque">+ Anotar</span><div class="pasos__que">${['Me abonaron', 'Presté', 'Vendí', 'Gasté'].filter((t) => t !== 'Presté' || prestaPlata(store.ajustes())).map((t) => html`<span class="an-op">${t}</span>`)}</div>`],
   ['Te abonaron', 'En «Mi negocio», toca «Abonó» y di a cuál cuenta entró: la deuda baja y tu cuenta sube. Si no pagó, toca «No abonó».',
     () => html`<div class="lista"><div class="bi-cliente"><div class="bi-fila__cab"><span class="fila__avatar">AT</span><span class="bi-fila__txt"><span class="bi-fila__l1"><strong>Ana Torres</strong><strong>$570.000</strong></span><span class="texto-2">Le toca hoy · $30.000</span></span></div>
       <div class="bi-botones"><span class="btn btn--primario">Abonó</span><span class="btn btn--secundario">No abonó</span></div></div></div>`],

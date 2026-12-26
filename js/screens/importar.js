@@ -1,5 +1,6 @@
 // Importar la nota: pegar, revisar una línea por persona y guardar solo al confirmar.
 import * as store from '../data/store.js';
+import { SUF } from '../core/perfiles.js';
 import { html, $, montar, toast, celebrar, boton, campoArea, crudo } from '../ui/ui.js';
 import { registrarPantalla, ir, atras, retroceder } from '../ui/router.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
@@ -12,8 +13,8 @@ import { saldoCuenta } from '../core/capital.js';
 
 // El texto pegado sigue ahí al volver atrás, salir o recargar, hasta que se guarde.
 let enMemoria = ''; // si el aparato no deja guardar
-const textoGuardado = () => { try { return sessionStorage.getItem('finanzas-al-korte.lista') ?? enMemoria; } catch { return enMemoria; } };
-export const guardarTexto = (t) => { enMemoria = t; try { if (t) sessionStorage.setItem('finanzas-al-korte.lista', t); else sessionStorage.removeItem('finanzas-al-korte.lista'); } catch { /* queda en memoria */ } };
+const textoGuardado = () => { try { return sessionStorage.getItem('finanzas-al-korte.lista' + SUF) ?? enMemoria; } catch { return enMemoria; } };
+export const guardarTexto = (t) => { enMemoria = t; try { if (t) sessionStorage.setItem('finanzas-al-korte.lista' + SUF, t); else sessionStorage.removeItem('finanzas-al-korte.lista' + SUF); } catch { /* queda en memoria */ } };
 const leerLista = (texto) => { try { return analizarNota(texto, { hoy: hoy() }); } catch { return null; } };
 
 registrarPantalla('importar', {

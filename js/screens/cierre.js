@@ -1,7 +1,8 @@
 // «Cuadrar caja»: contar la plata y que la app quede igual, en menos de un minuto.
 import * as store from '../data/store.js';
-import { html, montar, abrirHoja, boton, campoDinero, segmentado, leerFormulario, errorCampo, toast } from '../ui/ui.js';
+import { html, montar, delegar, abrirHoja, boton, campoDinero, segmentado, leerFormulario, errorCampo, toast } from '../ui/ui.js';
 import { hoy } from '../core/fechas.js';
+import { horaDe } from '../core/recibo.js';
 import { formatoPesos as $p, revisarPesos } from '../core/dinero.js';
 import { capitalTotal } from '../core/capital.js';
 import { saldoInicialPara } from '../core/anotar.js';
@@ -18,6 +19,9 @@ export async function abrirCierre() {
   const anotado = anotadoAlCerrar(d, cierreDe(d, h));
   const base = sinLoAnotado(d, anotado, cuentas.map((c) => c.id));
   const dias = new Map(cuentas.map((c) => [c.id, diaDeCuenta(base, c.id, h)]));
+
+  const entregas = d.fotos.filter((f) => f.tipo === 'entrega' && f.fecha === h);
+  const deQuien = (f) => d.clientes.find((x) => x.id === f.clienteId)?.nombre || 'Sin cliente';
 
   const opciones = (sobra) => [
     sobra ? { valor: 'ingreso', texto: 'Anotarlo como entrada' } : { valor: 'gasto', texto: 'Anotarlo como gasto' },
@@ -43,10 +47,14 @@ export async function abrirCierre() {
       <p class="ci-resumen">Hoy, en todas las cuentas: entró <strong>${$p(dia.entro)}</strong> · salió <strong>${$p(dia.salio)}</strong></p>
       ${bloqueCuenta(principal, 0)}
       ${otras.length ? html`<details class="ci-otras"><summary>También revisar ${otras.length === 1 ? otras[0].nombre : 'los bancos'}</summary><div class="pila">${otras.map((c) => bloqueCuenta(c, 1))}</div></details>` : ''}
+      ${entregas.length ? html`<details class="ci-otras"><summary>Ver las fotos de entrega de hoy (${entregas.length})</summary><div class="p-fotos">${entregas.map((f) => html`
+        <button type="button" class="p-foto" data-ver="${f.id}"><img data-foto="${f.id}" alt="Entrega a ${deQuien(f)}"><span>${deQuien(f)} · ${horaDe(f.createdAt)}${f.nota ? ` · ${f.nota}` : ''}</span></button>`)}</div></details>` : ''}
       ${boton('Guardar', { tipo: 'submit', bloque: true })}
     </form>`,
     alAbrir: (hoja, cerrar) => {
       const form = hoja.querySelector('form');
+      for (const img of form.querySelectorAll('img[data-foto]')) store.urlFoto(img.dataset.foto).then((u) => { if (u) img.src = u; }).catch(() => {});
+      delegar(form, 'click', '[data-ver]', async (ev, el) => (await import('./clientes.js')).verFoto(el.dataset.ver));
       const signo = new Map(); // para no repintar las opciones mientras se sigue escribiendo
       const pintar = (c) => {
         if (c.saldoPorPoner) return; // no hay con qué comparar

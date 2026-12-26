@@ -1,10 +1,11 @@
 // Que nada se pierda: guardar y recuperar la copia en un archivo, subir a Google, y cuántos días lleva algo sin guardarse fuera del aparato.
+import { ACTIVO, SUF, lista, nombreActivo } from '../core/perfiles.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import * as auth from '../data/auth.js';
 import { leerTexto } from '../data/drive.js';
 import { ir } from '../ui/router.js';
-import { html, montar, delegar, boton, abrirHoja, toast, $, recargar } from '../ui/ui.js';
+import { html, montar, delegar, boton, abrirHoja, toast, $, recargar, confirmar } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { pedir } from '../ui/nativo.js';
 import { diasEntre, formatoFecha, hoy } from '../core/fechas.js';
@@ -12,9 +13,9 @@ import { FECHA_FABRICA } from '../data/esquema.js';
 
 /** Guarda la copia en un archivo. `false` si la persona lo canceló: quien la pidió no debe borrar nada. */
 export async function guardarCopia() {
-  const donde = await descargarArchivo(`finanzas-al-korte-copia-${hoy()}.json`, JSON.stringify(store.exportarCopia()), 'application/json');
+  const donde = await descargarArchivo(`finanzas-al-korte-copia-${ACTIVO ? `${nombreActivo().normalize('NFD').replace(/[^\w]+/g, '-')}-` : ''}${hoy()}.json`, JSON.stringify(store.exportarCopia()), 'application/json');
   if (!donde) { toast('No se guardó la copia', { tipo: 'error' }); return false; }
-  localStorage.setItem('finanzas-al-korte.copia', new Date().toISOString());
+  localStorage.setItem('finanzas-al-korte.copia' + SUF, new Date().toISOString());
   const sinFotos = store.datos().fotos.length ? ' (sin las fotos)' : '';
   toast(donde === 'compartir' ? `Copia guardada${sinFotos}` : `Copia guardada en tus descargas${sinFotos}`, { tipo: 'ok' });
   return true;
@@ -79,11 +80,20 @@ export async function recuperar(archivo) {
   try { comparada = store.compararCopia(copia); } catch (e) { toast(e.constructor === Error ? e.message : 'Esa copia está dañada. No se cambió nada: usa otra copia', { tipo: 'error', duracion: 8000 }); return false; }
   const que = queTrae(copia);
   quitar?.();
+  // Una copia de otro negocio cargada aquí juntaría las cuentas: se avisa antes.
+  const varios = lista().length > 1, ajena = (copia.ajustes?.negocioId || '') !== ACTIVO, de = copia.ajustes?.negocio || lista()[0].nombre;
+  const otro = de.toLowerCase() !== nombreActivo().toLowerCase(); // recuperar en un celular vacío, con el mismo nombre, no se pregunta
+  if ((comparada.vacia ? ajena && otro : ajena || otro) && !(await confirmar({
+    titulo: '¿Cargar esta copia aquí?', aceptar: 'Cargar aquí', peligro: true,
+    mensaje: `Es de «${de}» y estás en «${nombreActivo()}»: quedaría todo junto. Si es de otro negocio, cámbiate primero a ese perfil.`,
+  }))) return false;
+  if (ajena) copia.colecciones.fotos = []; // son las mismas fotos de Google: borrarlas aquí las borraría en el otro negocio
   // Aparato nuevo o recién «Borrar todo»: la persona quiere la copia completa, no hay nada que preguntar ni que guardar antes.
   const modo = !comparada.traeViejo ? 'agregar' : comparada.vacia ? 'todo' : await preguntarComoCargar(comparada, que);
   if (!modo || (modo === 'volver' && !(await guardarCopia()))) return false;
   await pensando('Recuperando la copia…');
   const { nuevos, saldos = [] } = modo === 'agregar' ? await store.importarCopia(copia) : await store.volverACopia(copia);
+  if (varios || ajena) await store.guardarAjustes({ ...(varios && { negocio: nombreActivo() }), negocioId: ACTIVO }); // la copia no cambia cuál negocio es este
   if (nuevos === 0) toast('No faltaba nada: todo sigue como está', { tipo: 'ok', duracion: 6000 });
   else toast(`Listo. ${que}${saldos.length ? `. ${saldos.join(' y ')}: ${saldos.length === 1 ? 'quedó' : 'quedaron'} con el saldo de la copia` : ''}`, { tipo: 'ok', duracion: saldos.length ? 10000 : 7000 });
   ir('inicio', {}, { reemplaza: true });
@@ -107,7 +117,7 @@ export async function subirAGoogle() {
 /** Días que lleva lo más viejo sin guardarse fuera del aparato: en una copia o, con cuenta de Google, en Drive. */
 export function diasSinGuardar() {
   const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
-  const ultima = localStorage.getItem(google ? 'finanzas-al-korte.ultimaSync' : 'finanzas-al-korte.copia') || '';
+  const ultima = localStorage.getItem((google ? 'finanzas-al-korte.ultimaSync' : 'finanzas-al-korte.copia') + SUF) || '';
   // Lo sembrado de fábrica (año 2000) no es de la persona: no cuenta.
   let primero = '';
   // Sin copia todavía, lo borrado no se pierde: no hay por qué avisar.

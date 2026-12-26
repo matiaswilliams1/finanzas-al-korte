@@ -1,9 +1,10 @@
-// Primera vez: cuánta plata hay en efectivo y en cada banco, y si también vende productos.
+// Primera vez: cuánta plata hay en efectivo y en cada banco, y qué hace el negocio.
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
-import { NEGOCIOS_GUIA } from '../data/esquema.js';
+import { SUF } from '../core/perfiles.js';
+import { NEGOCIOS_GUIA, OFICIOS, modulosDe } from '../data/esquema.js';
 import { registrarPantalla, ir } from '../ui/router.js';
-import { html, montar, boton, campoDinero, campoTexto, errorCampo, toast, $, $$ } from '../ui/ui.js';
+import { html, montar, boton, campoDinero, campoTexto, errorCampo, segmentado, marcarChips, toast, $, $$ } from '../ui/ui.js';
 import { normalizarNombre } from '../core/nota.js';
 import { leerPesos, revisarPesos } from '../core/dinero.js';
 import { conectarBancos, alEnviar } from './cuentas.js';
@@ -15,22 +16,22 @@ export const idCuentaGuia = (nombre) => {
   return n === 'efectivo' ? 'cta-efectivo' : `cta-guia-${n}`;
 };
 
-const guardar = (cuentas, vende) => store.juntos((t) => {
+const guardar = (cuentas, hace) => store.juntos((t) => {
   for (const c of cuentas) {
     const id = idCuentaGuia(c.nombre);
     if (!store.obtener('cuentas', id)) t.fijar('cuentas', id, { ...c, archivada: false });
   }
   // Los préstamos y las ventas se anotan en estos negocios.
-  for (const clave of vende ? ['prestamos', 'compraventa'] : ['prestamos']) {
+  for (const clave of modulosDe(hace).compraventa ? ['prestamos', 'compraventa'] : ['prestamos']) {
     const [id, nombre] = NEGOCIOS_GUIA[clave];
     if (!store.obtener('negocios', id)) t.fijar('negocios', id, { nombre });
   }
-  t.ajustes({ guia: 'hecha', modulos: { prestamos: true, compraventa: vende } });
+  t.ajustes({ guia: 'hecha', modulos: modulosDe(hace) });
 });
 
 // Lo escrito aquí no se pierde al volver atrás, recargar o ir a «Pegar mi lista».
-const leerBorrador = () => { try { return JSON.parse(sessionStorage.getItem('finanzas-al-korte.guia')) || {}; } catch { return {}; } };
-const botarBorrador = () => { try { sessionStorage.removeItem('finanzas-al-korte.guia'); } catch { /* sin almacenamiento */ } };
+const leerBorrador = () => { try { return JSON.parse(sessionStorage.getItem('finanzas-al-korte.guia' + SUF)) || {}; } catch { return {}; } };
+const botarBorrador = () => { try { sessionStorage.removeItem('finanzas-al-korte.guia' + SUF); } catch { /* sin almacenamiento */ } };
 // En blanco no es $0: queda por poner.
 const cuenta = (nombre, tipo, valor) => ({ nombre, tipo, saldoInicial: valor || 0, ...(valor === null ? { saldoPorPoner: true } : {}) });
 
@@ -49,7 +50,7 @@ registrarPantalla('guia', {
         ${campoTexto({ nombre: 'otroBanco', etiqueta: 'Buscar otro banco', tipo: 'search', placeholder: 'Escribe el nombre', attrs: { autocomplete: 'off', maxlength: '40' } })}
         <div class="pila" data-bancos></div>
       </div>
-      <label class="rc-letra"><span class="negrita">También vendo productos</span><input type="checkbox" name="vende" checked></label>
+      ${segmentado({ nombre: 'hace', etiqueta: '¿Qué haces en este negocio?', valor: 'ambos', opciones: OFICIOS })}
       <div class="pila">
         ${boton('Empezar', { tipo: 'submit', bloque: true })}
         ${boton('Pegar mi lista', { variante: 'secundario', bloque: true, attrs: { 'data-nota': true } })}
@@ -69,12 +70,12 @@ registrarPantalla('guia', {
       puestos.append(caja);
     };
     const anotarBorrador = () => {
-      const b = { efectivo: form.elements.efectivo.value, vende: form.elements.vende.checked, bancos: filas().map((x) => [x.dataset.puesto, $('input', x).value]) };
-      try { sessionStorage.setItem('finanzas-al-korte.guia', JSON.stringify(b)); } catch { /* sin almacenamiento */ }
+      const b = { efectivo: form.elements.efectivo.value, hace: form.elements.hace.value, bancos: filas().map((x) => [x.dataset.puesto, $('input', x).value]) };
+      try { sessionStorage.setItem('finanzas-al-korte.guia' + SUF, JSON.stringify(b)); } catch { /* sin almacenamiento */ }
     };
     const antes = leerBorrador();
     form.elements.efectivo.value = antes.efectivo || '';
-    form.elements.vende.checked = antes.vende !== false;
+    if (antes.hace) { form.elements.hace.value = antes.hace; marcarChips($('[name="hace"]:checked', form)); }
     for (const [nombre, valor] of antes.bancos || []) poner(nombre, valor);
     form.addEventListener('input', anotarBorrador);
     form.addEventListener('change', anotarBorrador);
@@ -102,7 +103,7 @@ registrarPantalla('guia', {
       const mal = escritos.find(([, , campo]) => leerPesos(campo.value) === null || Math.abs(leerPesos(campo.value)) > 1e12);
       if (mal) { errorCampo(mal[2], revisarPesos(mal[2].value).aviso || 'Es demasiado grande: revisa los ceros'); mal[2].focus(); return; }
       try {
-        await guardar(escritos.map(([nombre, tipo, campo]) => cuenta(nombre, tipo, leerPesos(campo.value))), form.elements.vende.checked);
+        await guardar(escritos.map(([nombre, tipo, campo]) => cuenta(nombre, tipo, leerPesos(campo.value))), form.elements.hace.value);
         if (escritos.length) botarBorrador();
         ir('importar');
       } catch (e) { console.error('Primera vez:', e?.message); toast('No se pudo guardar. Intenta de nuevo', { tipo: 'error' }); }
@@ -110,7 +111,7 @@ registrarPantalla('guia', {
     alEnviar(form, async (v) => {
       if (buscar.value.trim()) { errorCampo(buscar, 'Toca el banco para agregarlo, o borra lo que escribiste'); buscar.focus(); return; }
       const cuentas = [cuenta('Efectivo', 'efectivo', v.efectivo), ...filas().map((x) => cuenta(x.dataset.puesto, 'banco', v[$('input', x).name]))];
-      await guardar(cuentas, v.vende);
+      await guardar(cuentas, v.hace);
       botarBorrador();
       ir('pasos', {}, { reemplaza: true });
     });

@@ -178,7 +178,8 @@ export const iniciar = ({ perfil }) => enFila(async () => {
 
 // Pasa lo de este aparato sin cuenta a la cuenta de Google. La base sin cuenta se borra solo cuando todo quedó escrito.
 // `yaQuedo`: anota que ya se usa la cuenta. Va antes de borrar: si la app se cierra ahí, al abrirla entra a donde están los datos.
-export const pasarA = (perfil, yaQuedo = () => {}) => enFila(async () => {
+// `soloVivo`: no lleva lo borrado sin cuenta, para que no borre nada en la de Google.
+export const pasarA = (perfil, yaQuedo = () => {}, { soloVivo = false } = {}) => enFila(async () => {
   if (perfilActual !== 'local' || perfil === 'local') throw new Error('Solo se pasa de sin cuenta a una cuenta');
   const destino = await db.abrir(perfil), copiadas = new Set();
   let r, fotos, marca;
@@ -195,7 +196,8 @@ export const pasarA = (perfil, yaQuedo = () => {}) => enFila(async () => {
       r = await db.actualizarKv(destino, (diario, pg, guardado) => {
         if (guardado === undefined) return null;
         const suyo = guardado ? conDiario(guardado, diario) : documentoVacio();
-        const mio = sinCuentasRepetidas(doc, suyo, ''); // sin cambiar fechas: lo de esa cuenta pudo cambiar después en Google
+        const vivo = soloVivo ? { ...doc, colecciones: Object.fromEntries(Object.entries(doc.colecciones).map(([c, l]) => [c, l.filter((x) => !x.deleted)])) } : doc;
+        const mio = sinCuentasRepetidas(vivo, suyo, ''); // sin cambiar fechas: lo de esa cuenta pudo cambiar después en Google
         const unido = unirDocumentos(suyo, mio);
         const pu = { ...pg, 'ajustes:ajustes': unido.ajustes.updatedAt };
         for (const col of COLECCIONES) for (const x of mio.colecciones[col]) pu[`${col}:${x.id}`] = x.updatedAt;
@@ -350,11 +352,11 @@ function fotosSinSubir() {
 }
 
 /** Guarda la foto y quita las que reemplaza (`enVezDe`). */
-export async function guardarFoto(blob, { clienteId = null, productoId = null, tipo }, enVezDe = []) {
+export async function guardarFoto(blob, { clienteId = null, productoId = null, tipo, ...mas }, enVezDe = []) {
   const id = nuevoId();
   await guardarBlobFoto(id, blob);
   let r;
-  try { await juntos((t) => { r = t.crear('fotos', { id, clienteId, productoId, tipo, driveId: null }); for (const f of enVezDe) t.borrar('fotos', f.id); }); }
+  try { await juntos((t) => { r = t.crear('fotos', { id, clienteId, productoId, tipo, ...mas, driveId: null }); for (const f of enVezDe) t.borrar('fotos', f.id); }); }
   catch (e) { await soltarArchivo(id).catch(() => {}); throw e; }
   return r;
 }
@@ -488,7 +490,7 @@ export const volverACopia = (copia) => enFila(async () => {
 /** «Borrar todo»: vuelve al principio y de lo que había no queda ni el nombre. */
 export const borrarTodo = () => enFila(async () => {
   const vacio = documentoVacio();
-  const { doc: nuevo } = volverADocumento(doc, vacio, { ...vacio.ajustes, guia: null }); // sin esto la guía no volvería a salir
+  const { doc: nuevo } = volverADocumento(doc, vacio, { ...vacio.ajustes, guia: null, ...(doc.ajustes.negocio && { negocio: doc.ajustes.negocio, negocioId: doc.ajustes.negocioId }) }); // guia en null para que vuelva a salir; cuál negocio es se queda
   await reemplazar(soloLaMarca(nuevo, '9999'), 'volver');
 });
 

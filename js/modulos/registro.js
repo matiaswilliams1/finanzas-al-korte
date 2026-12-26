@@ -1,5 +1,5 @@
 // Registro de módulos (puro: no importa store ni ui). Las pestañas y «Anotar» solo leen este registro.
-import { modulosEfectivos } from '../data/esquema.js';
+import { modulosEfectivos, prestaPlata } from '../data/esquema.js';
 
 const defs = new Map();
 
@@ -20,10 +20,11 @@ export function secciones(datos) {
   ];
 }
 
-// Lo que ofrece «Anotar». Los préstamos van siempre: apagar el inventario no esconde lo que ya le deben.
+// Lo que ofrece «Anotar». El cobro va siempre: apagar el inventario o los préstamos no esconde lo que ya le deben.
 export function entradasRegistrar(datos) {
   const encendidos = modulosEfectivos(datos.ajustes, datos);
-  return modulos().filter((m) => m.siempre || m.id === 'prestamos' || encendidos.has(m.id)).flatMap((m) => m.registrar || []);
+  return modulos().filter((m) => m.siempre || m.id === 'prestamos' || encendidos.has(m.id)).flatMap((m) => m.registrar || [])
+    .filter((e) => e.clave !== 'prestamo' || prestaPlata(datos.ajustes));
 }
 
 // Abre la edición de un registro (desde el detalle de una cuenta). false si nadie lo maneja.

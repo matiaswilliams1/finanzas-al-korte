@@ -1,11 +1,14 @@
 // IndexedDB: una base por perfil. Almacenes: kv (doc, diario, pendientes, visto) y fotos (Blob JPEG por id).
+import { SUF } from '../core/perfiles.js';
 export function nombreBase(perfil) {
-  return perfil === 'local' ? 'finanzas-al-korte-local' : 'finanzas-al-korte-g-' + String(perfil).replace(/^g:/, '').toLowerCase();
+  return (perfil === 'local' ? 'finanzas-al-korte-local' : 'finanzas-al-korte-g-' + String(perfil).replace(/^g:/, '').toLowerCase()) + SUF; // un negocio, una base
 }
 
 const ESPERA_MS = 8000;
 
 /** `existente`: si ya no está (otra pestaña la pasó a una cuenta), falla en vez de crear una vacía donde nadie mira. */
+export const existe = (perfil) => abrir(perfil, { existente: true }).then((d) => { d.close(); return true; }, () => false);
+
 export function abrir(perfil, { existente = false } = {}) {
   return new Promise((ok, mal) => {
     let cerrado = false;

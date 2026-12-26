@@ -7,6 +7,7 @@ import { formatoPesos } from './dinero.js';
 import { formatoFecha } from './fechas.js';
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
+export const horaDe = (iso) => new Date(iso).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
 const suma = (l) => l.reduce((s, x) => s + (x.valor || 0), 0);
 const reciente = (a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
 const conValor = (l) => l.filter((x) => x.valor);
@@ -73,10 +74,15 @@ const apenas = (datos, pago) => ({
 });
 
 /**
- * `ref` dice de qué es: { prestamoId } (préstamo o venta que quedó debiendo), { movIds } (venta pagada), { pago } (abono) o { clienteId } (estado de cuenta).
+ * `ref` dice de qué es: { prestamoId } (préstamo o venta que quedó debiendo), { movIds } (venta pagada), { pago } (abono), { clienteId } (estado de cuenta) o { entrega } (la foto de una entrega, como prueba: sin plata).
  * Devuelve { titulo, fecha, nombre, rotulo, cosas, cuentas, total, nota, abonos, proximos, termina }.
  */
 export function recibo(datos, ref, hoy) {
+  if (ref.entrega) {
+    const f = vivos(datos.fotos).find((x) => x.id === ref.entrega);
+    return { titulo: 'Prueba de entrega', fecha: f?.fecha || hoy, nombre: vivos(datos.clientes).find((c) => c.id === f?.clienteId)?.nombre || '', rotulo: f ? `Entregado a las ${horaDe(f.createdAt)}` : '',
+      cosas: [], cuentas: [], total: null, nota: '', abonos: [], proximos: [], termina: null };
+  }
   const p = vivos(datos.prestamos).find((x) => x.id === (ref.prestamoId || ref.pago?.prestamoId));
   const movs = ref.movIds ? vivos(datos.movInventario).filter((m) => ref.movIds.includes(m.id)) : [];
   const clienteId = ref.clienteId || p?.clienteId || movs[0]?.clienteId || null;

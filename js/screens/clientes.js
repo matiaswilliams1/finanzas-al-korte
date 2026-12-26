@@ -1,4 +1,5 @@
 // Ficha del cliente (deuda, abono, WhatsApp, fotos) y su formulario.
+import { prestaPlata } from '../data/esquema.js';
 import * as store from '../data/store.js';
 import { html, delegar, $, toast, abrirHoja, confirmar, mostrarErrores, boton, cifra, fila, campoTexto, campoArea, segmentado, etiqueta } from '../ui/ui.js';
 import { registrarPantalla, salir } from '../ui/router.js';
@@ -14,6 +15,9 @@ import {
 import { promesaVigente, textoPromesa } from '../core/promesa.js';
 import { normalizarNombre } from '../core/nota.js';
 import { abrirEnviar } from './enviar.js';
+import { nombreSaludo } from '../core/clientes.js';
+import { pausa } from './cuentas.js';
+import { horaDe } from '../core/recibo.js';
 import { comprimirImagen } from './fotos.js';
 import { pintar, hojaForm, alEnviar } from './cuentas.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
@@ -33,6 +37,10 @@ async function urlDeFoto(id) {
   if (u) urlCache.set(id, u);
   return u;
 }
+
+// En un negocio que solo vende no se ofrece prestarle: se le vende.
+const botonNuevo = (opciones) => (prestaPlata(store.ajustes()) ? boton('Nuevo préstamo', { ...opciones, attrs: { 'data-accion': 'prestamo' } })
+  : boton('Venderle', { ...opciones, attrs: { 'data-accion': 'venta' } }));
 
 registrarPantalla('cliente', { titulo: 'Cliente', pestaña: 'clientes', atras: 'inicio', render: renderCliente });
 
@@ -85,7 +93,7 @@ function renderCliente(cont, { id } = {}) {
           <div><dt>Cuotas que debe</dt><dd class="${cuotas ? 'cb-rojo' : ''}">${cuotas ? `${cuotas} · ${formatoPesos(valor)}` : 'Ninguna, está al día'}</dd></div>
           <div><dt>Próximo pago</dt><dd>${proximo ? `${proximo.fecha === hoyF ? 'Hoy' : formatoCorto(proximo.fecha)} · ${formatoPesos(proximo.valor)}` : 'Sin fecha'}</dd></div>
         </dl>` : ''}
-        ${total > 0 ? boton('Abonó', { bloque: true, attrs: { 'data-accion': 'abono' } }) : boton('Nuevo préstamo', { bloque: true, attrs: { 'data-accion': 'prestamo' } })}
+        ${total > 0 ? boton('Abonó', { bloque: true, attrs: { 'data-accion': 'abono' } }) : botonNuevo({ bloque: true })}
         ${boton('Escribirle por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'escribir' } })}
       </div>
 
@@ -97,7 +105,7 @@ function renderCliente(cont, { id } = {}) {
 
       <details class="detalles"><summary>Más opciones</summary><div class="detalles__cuerpo pila">
         <div class="hilera hilera--envolver cb-acciones">
-          ${total > 0 ? boton('Nuevo préstamo', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'prestamo' } }) : ''}
+          ${total > 0 ? botonNuevo({ variante: 'secundario', chico: true }) : ''}
           ${activos.length ? boton('Quedó de pagar', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'quedo' } }) : ''}
           ${c.telefono ? html`<a class="btn btn--secundario btn--chico" href="tel:${c.telefono}">Llamar</a>` : ''}
           ${boton('Editar cliente', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'editar' } })}
@@ -122,6 +130,7 @@ function renderCliente(cont, { id } = {}) {
     escribir: () => abrirEnviar(c.id, mensajesDelCliente(store.datos(), c.id, hoyF)),
     editar: () => abrirFormCliente({ id }),
     prestamo: () => abrirFormPrestamo({ clienteId: id }),
+    venta: async () => (await import('./inventario.js')).abrirVenta({ clienteId: id }),
     quedo: () => abrirPromesa(activos.map((x) => x.p.id)),
     'ya-devolvi': async (el) => (await import('./inventario.js')).devolverSobrante(el.dataset.id),
     foto: () => $('[data-subir]', raiz).click(),
@@ -168,18 +177,26 @@ function renderCliente(cont, { id } = {}) {
 export const soltarFotosHuerfanas = () => Promise.all(fotosHuerfanas(store.datos(), [...enEspera])
   .map((fid) => store.borrar('fotos', fid).catch((e) => console.error('Fotos huérfanas:', e?.message))));
 
-async function verFoto(fotoId) {
+export async function verFoto(fotoId) {
   const f = store.obtener('fotos', fotoId);
   if (!f) return;
   const url = await urlDeFoto(fotoId);
+  const c = f.clienteId ? store.obtener('clientes', f.clienteId) : null;
   const h = abrirHoja({
     titulo: 'Foto',
     ancho: 'ancho',
     contenido: html`<div class="pila">
       ${url ? html`<img class="p-foto-grande" src="${url}" alt="Foto del cliente">` : html`<p class="texto-2">${localStorage.getItem('finanzas-al-korte.modo') === 'google' ? 'Esta foto todavía no ha bajado a este aparato. Baja sola cuando haya internet.' : 'Esta foto no está en este aparato.'}</p>`}
+      ${url && f.tipo === 'entrega' ? boton('Enviar prueba de entrega', { bloque: true, attrs: { 'data-accion': 'enviar-prueba' } }) : ''}
       ${boton('Borrar foto', { variante: 'peligro', bloque: true, attrs: { 'data-accion': 'eliminar-foto' } })}
     </div>`,
     alAbrir: (el, cerrar) => {
+      delegar(el, 'click', '[data-accion="enviar-prueba"]', async () => {
+        cerrar();
+        await pausa();
+        abrirEnviar(f.clienteId, [{ clave: 'entrega', titulo: 'Prueba de entrega', ref: { entrega: f.id },
+          texto: `Hola${c ? ` ${nombreSaludo(c.nombre, c.trato)}` : ''}, esta es la prueba de la entrega del ${formatoCorto(f.fecha)} a las ${horaDe(f.createdAt)}` }]);
+      });
       delegar(el, 'click', '[data-accion="eliminar-foto"]', async () => {
         if (await confirmar({ titulo: 'Borrar foto', mensaje: '¿Borrar esta foto?', aceptar: 'Borrar', peligro: true })) {
           await store.borrar('fotos', fotoId);

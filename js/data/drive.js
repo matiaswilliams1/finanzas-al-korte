@@ -2,8 +2,10 @@
 import { descomprimir } from './gunzip.js';
 const API = 'https://www.googleapis.com/drive/v3/files';
 const SUBIDA = 'https://www.googleapis.com/upload/drive/v3/files';
+import { ACTIVO, SUF, archivoDe, deArchivo } from '../core/perfiles.js';
+
 const NOMBRE_CARPETA = 'Finanzas al Korte';
-const NOMBRE_DATOS = 'finanzas-al-korte-datos.json';
+const NOMBRE_DATOS = archivoDe(ACTIVO);
 
 async function pedir(token, url, opciones = {}) {
   let r;
@@ -30,8 +32,8 @@ export async function leerTexto(blob) {
 
 const comilla = (s) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-async function buscar(token, q, campos = 'id,version') {
-  const r = await pedir(token, `${API}?q=${encodeURIComponent(q)}&orderBy=createdTime&pageSize=10&fields=files(${campos})`);
+async function buscar(token, q, campos = 'id,version', cuantos = 10) {
+  const r = await pedir(token, `${API}?q=${encodeURIComponent(q)}&orderBy=createdTime&pageSize=${cuantos}&fields=files(${campos})`);
   return (await r.json()).files || [];
 }
 
@@ -52,10 +54,10 @@ async function existe(token, id) {
 }
 
 function leerCache() {
-  try { return JSON.parse(localStorage.getItem('finanzas-al-korte.drive')) || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem('finanzas-al-korte.drive' + SUF)) || {}; } catch { return {}; }
 }
 function guardarCache(c) {
-  localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ ...leerCache(), ...c }));
+  localStorage.setItem('finanzas-al-korte.drive' + SUF, JSON.stringify({ ...leerCache(), ...c }));
 }
 
 /** `alCambiar`: la carpeta de las fotos ya no es la de antes (la borraron, o es otra cuenta de la app). Va antes de anotar la nueva: si falla, se repite. */
@@ -80,6 +82,10 @@ export async function buscarArchivoDatos(token, carpetaId) {
   const f = (await buscar(token, `name='${NOMBRE_DATOS}' and '${comilla(carpetaId)}' in parents and trashed=false`))[0];
   return f ? { id: f.id } : null;
 }
+
+/** Los negocios que hay guardados en la carpeta (el principal no cuenta). */
+export const otrosPerfiles = async (token, carpetaId) => (await buscar(token, `'${comilla(carpetaId)}' in parents and trashed=false`, 'id,name', 100))
+  .map((f) => ({ archivoId: f.id, id: deArchivo(f.name || '') })).filter((f) => f.id);
 
 // El archivo con el que este aparato ya se juntó.
 export const archivoUnido = () => leerCache().archivoId;
