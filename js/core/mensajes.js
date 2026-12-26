@@ -2,7 +2,7 @@
 import { estadoPrestamo, cronograma } from './prestamos.js';
 import { nombreSaludo, loQueDebe, quienMeDebe, textoCobroPersona, textoAbono, textoEstadoCuenta } from './clientes.js';
 import { formatoPesos } from './dinero.js';
-import { formatoCorto } from './fechas.js';
+import { formatoCorto, formatoFecha } from './fechas.js';
 
 export const PLURAL = { diaria: 'diarias', semanal: 'semanales', quincenal: 'quincenales', mensual: 'mensuales' };
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
@@ -31,7 +31,7 @@ function conLoDemas(datos, p, u, hoy) {
 export function avisoPrestamo(datos, prestamoId, hoy) {
   const p = vivos(datos.prestamos).find((x) => x.id === prestamoId);
   const { u, hola } = quien(datos, p.clienteId);
-  const fecha = formatoCorto(p.fechaInicio);
+  const fecha = formatoFecha(p.fechaInicio, hoy);
   const plan = planTexto(p, u);
   const inicio = p.arrastre > 0
     ? `${u ? 'le' : 'te'} confirmo que renovamos ${u ? 'su' : 'tu'} préstamo el ${fecha}: ${p.entregado > 0 ? `${u ? 'le' : 'te'} entregué ${formatoPesos(p.entregado)} y e` : 'e'}${plan.slice(1)}`
@@ -89,7 +89,7 @@ export function avisoAbono(datos, pago, hoy) {
   const sinPlan = (p.abierto || p.fiado) && !(p.fechaCobro > hoy);
   let texto = textoAbono({ nombre: c?.nombre, trato: c?.trato, valor: pago.valor, resta: est.saldo, total: loQueDebe(datos, p.clienteId, hoy).total, est: sinPlan ? null : est });
   // Si el abono no es de hoy se dice de cuándo, para que no parezca que se recibió otro.
-  if (pago.fecha !== hoy) texto = texto.replace(' abono de ', () => ` abono del ${formatoCorto(pago.fecha)} de `);
+  if (pago.fecha !== hoy) texto = texto.replace(' abono de ', () => ` abono del ${formatoFecha(pago.fecha, hoy)} de `);
   const b = banco(datos, pago.cuentaId);
   return b ? texto.replace(' fue recibido.', () => `, consignado en ${b.nombre}, fue recibido.`) : texto;
 }

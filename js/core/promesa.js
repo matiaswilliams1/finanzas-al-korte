@@ -1,6 +1,5 @@
 // «Quedó de pagar el viernes»: solo una nota con fecha. No cambia cuotas, saldo, atraso ni recargo. Módulo puro.
-import { estadoPrestamo } from './prestamos.js';
-import { sumarDias, diasEntre, diaSemana, formatoCorto } from './fechas.js';
+import { sumarDias, diasEntre, diaSemana, formatoFecha } from './fechas.js';
 
 const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 
@@ -16,7 +15,7 @@ export function promesaVigente(prestamo, pagos, hoy) {
 
 export function cuandoPromesa(fecha, hoy) {
   const n = diasEntre(hoy, fecha);
-  return n === 0 ? 'hoy' : n === 1 ? 'mañana' : n === -1 ? 'ayer' : Math.abs(n) <= 6 ? `el ${DIAS[diaSemana(fecha)]}` : `el ${formatoCorto(fecha)}`;
+  return n === 0 ? 'hoy' : n === 1 ? 'mañana' : n === -1 ? 'ayer' : Math.abs(n) <= 6 ? `el ${DIAS[diaSemana(fecha)]}` : `el ${formatoFecha(fecha, hoy)}`;
 }
 
 export function textoPromesa(promesa, hoy) {
@@ -28,17 +27,4 @@ export function textoPromesa(promesa, hoy) {
 export function opcionesPromesa(hoy) {
   const proximo = (dia) => sumarDias(hoy, ((dia - diaSemana(hoy) + 6) % 7) + 1);
   return [{ texto: 'Mañana', fecha: sumarDias(hoy, 1) }, { texto: 'Viernes', fecha: proximo(5) }, { texto: 'Sábado', fecha: proximo(6) }, { texto: 'El lunes', fecha: proximo(1) }];
-}
-
-/** Préstamos y fiados con promesa a futuro y saldo: los del pliegue «Quedaron de pagar», el más próximo primero. */
-export function quedaronDePagar(datos, hoy) {
-  const out = [];
-  for (const p of datos.prestamos || []) {
-    if (p.deleted) continue;
-    const promesa = promesaVigente(p, datos.pagos, hoy);
-    if (promesa?.estado !== 'espera') continue;
-    const est = estadoPrestamo(p, datos.pagos || [], hoy);
-    if (!est.cerrado && est.saldo > 0) out.push({ prestamo: p, promesa, est });
-  }
-  return out.sort((a, b) => a.promesa.fecha.localeCompare(b.promesa.fecha));
 }

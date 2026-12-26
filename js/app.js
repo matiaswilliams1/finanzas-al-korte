@@ -4,9 +4,11 @@ import * as sync from './data/sync.js';
 import * as auth from './data/auth.js';
 import { estadoGuia } from './data/esquema.js';
 import * as registro from './modulos/registro.js';
-import { iniciarRouter, alCambiarRuta, repintar, atras, irPestana } from './ui/router.js';
+import { iniciarRouter, alCambiarRuta, repintar, pintadas, atras, irPestana } from './ui/router.js';
 import { html, montar, icono, $, $$, toast, delegar, recargar } from './ui/ui.js';
 import { hoy } from './core/fechas.js';
+import { pedir } from './ui/nativo.js';
+import * as candado from './screens/candado.js'; // fijo también: si no carga, la app no abre saltándose el PIN
 import { subirAGoogle } from './screens/copia.js'; // fijo, no con import(): la ventana de Google debe abrirse en el mismo toque
 
 // Pantallas y módulos se cargan por separado con import(): si uno falla, el resto de la app sigue.
@@ -29,7 +31,7 @@ let firmaNav = '';
 document.addEventListener('touchstart', () => {}, { passive: true }); // sin esto, iPhone no muestra el toque (:active)
 
 function registrarSW() {
-  if (!('serviceWorker' in navigator)) return;
+  if (pedir || !('serviceWorker' in navigator)) return; // el APK y el EXE ya traen los archivos por dentro
   const habiaControlador = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('./sw.js').catch((e) => console.error('No se pudo registrar el service worker:', e?.message));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -92,7 +94,7 @@ function pintarIndicador(est) {
   if (!b || !p) return;
   b.hidden = false;
   b.className = `pill pill--${p[0]}`;
-  const corto = est.tipo === 'reconectar' && est.pendientes ? 'Subir a Google' : p[1];
+  const corto = est.tipo === 'reconectar' && est.pendientes ? 'Subir' : p[1];
   montar(b, html`<span class="pill__largo">${est.mensaje}</span><span class="pill__corto">${corto}</span>`);
   b.title = est.mensaje;
   b.setAttribute('aria-label', est.mensaje);
@@ -146,6 +148,7 @@ function perfilElegido() {
 
 async function arrancar() {
   registrarSW();
+  await candado.alAbrir($('#vista'));
   const perfil = perfilElegido();
   const recien = sessionStorage.getItem('finanzas-al-korte.sin-cuenta'); // se acaba de tocar «Usar sin cuenta»: solo esa vez se sigue derecho
   sessionStorage.removeItem('finanzas-al-korte.sin-cuenta');
@@ -163,7 +166,7 @@ async function arrancar() {
     document.body.classList.add('sin-shell');
     const aviso = e?.name === 'BaseBloqueada' ? ['Está abierta en otra pestaña: ciérrala y vuelve a intentar.']
       : /versión más nueva/.test(e?.message || '') ? [e.message, 'Cierra y vuelve a abrir la app para que se actualice.']
-      : ['No pudimos abrir tus datos en este aparato.', 'Si estás en una ventana privada, ábrela en una normal.'];
+      : ['No pudimos abrir tus datos en este aparato.', pedir ? 'Cierra la app y vuelve a abrirla. No la desinstales: ahí están tus datos.' : 'Cierra y vuelve a abrir. Si estás en una ventana privada, ábrela en una normal.'];
     mostrarFallo(aviso);
     return;
   }
@@ -187,12 +190,14 @@ async function arrancar() {
   delegar($('#nav'), 'click', '[data-anotar]', abrirAnotar);
   pintarNav();
   let pendiente = null;
-  store.suscribir(({ tipo }) => {
+  const NO_GUARDO = { lleno: 'Este aparato está lleno: libera espacio y repite', cerrada: 'Cierra la app, vuelve a abrirla y repite', '': 'Repite y, si sigue igual, cierra la app y vuelve a abrirla' };
+  store.suscribir(({ tipo, motivo }) => {
     if (tipo === 'ya-borrado') toast('Esto ya se había borrado', { tipo: 'error', fijo: true });
-    if (tipo === 'no-guardo') toast('No se pudo guardar y no se cambió nada. Si el aparato está lleno, libera espacio y repite', { tipo: 'error', fijo: true, duracion: 9000 });
+    if (tipo === 'no-guardo') toast(`No se pudo guardar y no se cambió nada. ${NO_GUARDO[motivo || '']}`, { tipo: 'error', fijo: true, duracion: 9000 });
     aplicarLetra();
     clearTimeout(pendiente);
-    pendiente = setTimeout(() => { pintarNav(); repintar(); }, 120);
+    const antes = pintadas();
+    pendiente = setTimeout(() => { pintarNav(); if (pintadas() === antes) repintar(); }, 120);
   });
 
   iniciarRouter({ inicial: 'inicio' });

@@ -27,7 +27,7 @@ function mensaje(tipo, faltan) {
 
 function fijar(tipo, extra = {}) {
   const n = store.listo() ? store.pendientes() : 0;
-  est = { ...est, motivo: '', ...extra, tipo, pendientes: n, mensaje: mensaje(tipo, n) };
+  est = { ...est, motivo: '', ...extra, tipo, pendientes: n, mensaje: (tipo === 'error' && extra.motivo) || mensaje(tipo, n) };
   for (const fn of [...oyentes]) {
     try { fn({ ...est }); } catch { /* un oyente roto no frena a los demás */ }
   }
@@ -42,23 +42,26 @@ export function suscribir(fn) {
 const esLocal = () => localStorage.getItem('finanzas-al-korte.modo') !== 'google';
 
 /** ¿Ya se sabe qué hay guardado? Con Google, antes de la primera respuesta podría haber datos de otro aparato. */
-export const yaBusco = () => esLocal() || ['sincronizado', 'pendiente'].includes(est.tipo);
-
-let visto = null; // { id, version } del archivo de Drive cuando quedó igual a lo de aquí
+export const yaBusco = () => esLocal() || !!store.vistoEnDrive() || ['sincronizado', 'pendiente'].includes(est.tipo);
 
 async function flujo(token) {
-  let { carpetaId, fotosId } = await drive.asegurarCarpetas(token);
+  let { carpetaId, fotosId } = await drive.asegurarCarpetas(token, store.volverASubirFotos);
   let archivo = await drive.buscarArchivoDatos(token, carpetaId);
   let local = await store.guardado();
   let mio = null, version;
-  const crear = (carpeta) => drive.crearDatos(token, carpeta, { ...local.doc, actualizado: new Date().toISOString() });
+  const visto = store.vistoEnDrive();
+  const crear = (carpeta) => drive.crearDatos(token, carpeta, local.texto);
   if (!archivo) {
     mio = await crear(carpetaId);
     // Otro celular pudo estar entrando por primera vez en este mismo momento: manda lo más antiguo y ahí se junta todo.
     ({ carpetaId, fotosId } = await drive.asegurarCarpetas(token));
     archivo = await drive.buscarArchivoDatos(token, carpetaId) || mio;
   }
-  if (archivo.id !== mio?.id) {
+  if (archivo.id === mio?.id) version = mio.version;
+  else if (visto?.version && archivo.id === visto.id && (await drive.leerVersion(token, archivo.id)) === visto.version) {
+    // Nadie más ha guardado desde la última vez: no hay nada que bajar. Si aquí falta algo por subir, se sube.
+    version = local.pendientes.size ? await drive.subirDatos(token, archivo.id, local.texto) : visto.version;
+  } else {
     let unido = null;
     for (let i = 0; i < 3 && !unido; i++) {
       local = await store.guardado();
@@ -68,19 +71,20 @@ async function flujo(token) {
         remoto = migrar(await drive.descargarDatos(token, archivo.id));
         // Primera unión de este aparato con ese archivo: la «Efectivo» recién creada aquí no se suma a la que ya estaba.
         const primera = !localStorage.getItem('finanzas-al-korte.ultimaSync') || drive.archivoUnido() !== archivo.id;
-        candidato = unirDocumentos(primera ? sinCuentasRepetidas(local.doc, remoto) : local.doc, remoto);
+        const aqui = migrar(JSON.parse(local.texto));
+        candidato = unirDocumentos(primera ? sinCuentasRepetidas(aqui, remoto) : aqui, remoto);
       } catch (e) {
         if (!(e instanceof SyntaxError) && e.message !== 'Documento inválido') throw e;
         // El archivo de Drive está roto: se aparta (no se borra) y se crea uno nuevo con lo del celular o computador.
         await drive.renombrarArchivo(token, archivo.id, `finanzas-al-korte-datos-danado-${new Date().toISOString().slice(0, 10)}.json`);
         archivo = await crear(carpetaId);
+        version = archivo.version;
         unido = 'recreado';
         break;
       }
       if (!traeAlgo(candidato, remoto)) { unido = candidato; version = v1; } // aquí no hay nada nuevo: no se sube
       else if ((await drive.leerVersion(token, archivo.id)) === v1) {
-        candidato.actualizado = new Date().toISOString();
-        version = await drive.subirDatos(token, archivo.id, candidato);
+        version = await drive.subirDatos(token, archivo.id, JSON.stringify({ ...candidato, actualizado: new Date().toISOString() }));
         unido = candidato;
       }
     }
@@ -89,8 +93,7 @@ async function flujo(token) {
     if (mio) await drive.borrarArchivo(token, mio.id); // ya va junto en el otro
   }
   drive.recordarUnido(archivo.id);
-  await store.limpiarPendientes(local.pendientes);
-  visto = { id: archivo.id, version };
+  await store.limpiarPendientes(local.pendientes, { id: archivo.id, version });
   for (const f of await store.fotosPorSubir()) {
     const blob = await store.blobFoto(f.id);
     if (!blob) continue;
@@ -111,7 +114,11 @@ async function una({ interactivo = false } = {}) {
   if (navigator.onLine === false) return fijar('sin-conexion');
   // Sin toque del usuario no se pide token: el navegador bloquearía la ventana de Google.
   // Lo que se le dijo tras el último toque se conserva: al cerrarse esa ventana, la app vuelve a mirar sola.
-  if (!interactivo && !auth.token()) return fijar(est.tipo === 'otra-cuenta' ? 'otra-cuenta' : 'reconectar', { motivo: est.motivo });
+  if (!interactivo && !auth.token()) {
+    let solo;
+    try { solo = await auth.renovarCallado(); } catch { return fijar('sin-conexion'); }
+    if (!solo) return fijar(est.tipo === 'otra-cuenta' ? 'otra-cuenta' : 'reconectar', { motivo: est.motivo });
+  }
   const elegir = est.tipo === 'otra-cuenta';
   fijar('subiendo');
   try {
@@ -120,8 +127,8 @@ async function una({ interactivo = false } = {}) {
     } catch (e) {
       if (e.status !== 401) throw e;
       auth.olvidarToken();
-      if (!interactivo) return fijar('reconectar');
-      await flujo(await auth.renovar());
+      if (!(await auth.renovarCallado())) { if (!interactivo) return fijar('reconectar'); await auth.renovar(); }
+      await flujo(auth.token());
     }
     const iso = new Date().toISOString();
     try { localStorage.setItem('finanzas-al-korte.ultimaSync', iso); } catch { /* sin almacenamiento */ }
@@ -132,7 +139,7 @@ async function una({ interactivo = false } = {}) {
     else if (e.status === 0 || navigator.onLine === false) fijar('sin-conexion');
     else if (e.tipo === 'otra_cuenta') fijar('otra-cuenta');
     else if (e.tipo) fijar('reconectar', { motivo: e.message }); // error de Google al pedir permiso
-    else fijar('error');
+    else fijar('error', { motivo: e.lleno ? 'Tu Google está lleno. Libera espacio en Drive y toca otra vez' : '' });
   }
 }
 
@@ -159,7 +166,7 @@ export function sincronizar(op = {}) {
 
 function programar() {
   clearTimeout(temporizador);
-  temporizador = setTimeout(() => sincronizar(), 3000);
+  temporizador = setTimeout(() => { temporizador = null; sincronizar(); }, 10000); // varias anotaciones seguidas suben en un solo viaje
 }
 
 // Con la app a la vista: trae lo que anotó el otro celular y confirma que lo de este sigue en Google
@@ -167,8 +174,10 @@ function programar() {
 // shortcut: si se cierra la app antes de esta revisión, lo pisado sube al volver a abrirla; para más haría falta un servidor propio.
 const REVISAR_CADA = 30000;
 async function revisar() {
-  if (corriendo || document.visibilityState !== 'visible' || navigator.onLine === false || !auth.token() || est.tipo === 'actualizar-app') return;
-  if (visto && est.tipo === 'sincronizado' && !store.pendientes()) {
+  if (corriendo || document.visibilityState !== 'visible' || navigator.onLine === false || est.tipo === 'actualizar-app') return;
+  if (!auth.token() && !(auth.seRenuevaSolo && !['reconectar', 'otra-cuenta'].includes(est.tipo))) return; // si ya hace falta un toque, no se insiste
+  const visto = store.vistoEnDrive();
+  if (visto && auth.token() && est.tipo === 'sincronizado' && !store.pendientes()) {
     try { if (await drive.leerVersion(auth.token(), visto.id) === visto.version) return; } catch { /* se ve al sincronizar */ }
   }
   sincronizar();
@@ -186,7 +195,10 @@ export function iniciar() {
   });
   window.addEventListener('online', () => sincronizar());
   window.addEventListener('offline', () => fijar('sin-conexion'));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sincronizar();
+    else if (temporizador) { clearTimeout(temporizador); temporizador = null; sincronizar(); } // al salir de la app, lo que esperaba sube de una vez
+  });
   fijar(navigator.onLine === false ? 'sin-conexion' : 'subiendo');
   sincronizar();
   if (!auth.token()) auth.preparar();

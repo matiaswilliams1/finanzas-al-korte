@@ -3,6 +3,7 @@ import { registrarPantalla } from '../ui/router.js';
 import { html, montar, boton, delegar, toast, recargar } from '../ui/ui.js';
 import * as auth from '../data/auth.js';
 import * as store from '../data/store.js';
+import { instalada } from '../ui/nativo.js';
 
 function entrarYArrancar(modo) {
   // Arranque limpio: la app lee el modo guardado y abre su base de datos.
@@ -15,7 +16,7 @@ function entrarYArrancar(modo) {
 export const enIphone = 'toca Compartir (si no lo ves, está en los tres puntos) y luego «Agregar a pantalla de inicio»';
 export const comoInstalar = () => (navigator.standalone === false ? `En tu iPhone, ${enIphone}.`
   : window.innerWidth >= 1000 ? 'Para instalarla en este computador: en Chrome o Edge, toca el ícono de instalar, al final de la barra de la dirección.'
-    : 'En Android, abre el menú del navegador y toca «Instalar app».');
+    : 'Para instalarla: toca los tres puntos ⋮ y «Instalar app».');
 
 registrarPantalla('entrada', {
   titulo: 'Entrar',
@@ -24,7 +25,6 @@ registrarPantalla('entrada', {
     const hayGoogle = auth.disponible();
     auth.preparar();
     // En iPhone lo anotado en Safari no pasa a la app instalada, y Safari lo borra si no se abre en días: se instala primero.
-    const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
     montar(cont, html`
       <div class="entrada">
         <div class="pila centro">
@@ -40,7 +40,7 @@ registrarPantalla('entrada', {
           <p class="campo__ayuda centro">Todo queda solo en este aparato. Después puedes pasarlo a Google.</p>
         </div>
 
-        ${instalada ? '' : html`<p class="texto-3 pequeno centro">${window.innerWidth >= 1000 ? '' : 'Instálala antes de empezar. '}${comoInstalar()}</p>`}
+        ${instalada() ? '' : html`<p class="texto-3 pequeno centro">${window.innerWidth >= 1000 ? '' : 'Instálala antes de empezar. '}${comoInstalar()}</p>`}
       </div>`);
 
     return delegar(cont, 'click', '[data-accion]', async (ev, el) => {

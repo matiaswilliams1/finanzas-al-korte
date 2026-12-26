@@ -91,7 +91,7 @@ function renderCliente(cont, { id } = {}) {
 
       ${activos.length ? html`<div class="lista">${activos.map(filaDeuda)}</div>` : ''}
 
-      ${abonos.length ? html`<div><div class="seccion-titulo">Últimos pagos</div><div class="lista">${abonos.slice(0, 3).map((g) => fila({
+      ${abonos.length ? html`<div class="pila pila--chica"><div class="seccion-titulo">Últimos pagos</div><div class="lista">${abonos.slice(0, 3).map((g) => fila({
         titulo: formatoFecha(g.fecha), derecha: cifra(g.valor, { tam: 's' }), attrs: { 'data-accion': 'pago', 'data-id': g.id, 'data-prestamo': g.prestamoId },
       }))}</div></div>` : ''}
 
@@ -176,7 +176,7 @@ async function verFoto(fotoId) {
     titulo: 'Foto',
     ancho: 'ancho',
     contenido: html`<div class="pila">
-      ${url ? html`<img class="p-foto-grande" src="${url}" alt="Foto del cliente">` : html`<p class="texto-2">La foto aún no está disponible en este celular o computador. Se descargará cuando haya conexión.</p>`}
+      ${url ? html`<img class="p-foto-grande" src="${url}" alt="Foto del cliente">` : html`<p class="texto-2">${localStorage.getItem('finanzas-al-korte.modo') === 'google' ? 'Esta foto todavía no ha bajado a este aparato. Baja sola cuando haya internet.' : 'Esta foto no está en este aparato.'}</p>`}
       ${boton('Borrar foto', { variante: 'peligro', bloque: true, attrs: { 'data-accion': 'eliminar-foto' } })}
     </div>`,
     alAbrir: (el, cerrar) => {
@@ -193,11 +193,11 @@ async function verFoto(fotoId) {
 
 // ---------- Formulario ----------
 
-export function abrirFormCliente({ id = null } = {}) {
+export function abrirFormCliente({ id = null, titulo = 'Nuevo cliente' } = {}) {
   const c = id ? store.obtener('clientes', id) : null;
   const fi = c?.fiador || {};
   return hojaForm({
-    titulo: c ? 'Editar cliente' : 'Nuevo cliente',
+    titulo: c ? 'Editar cliente' : titulo,
     contenido: html`
       <form class="pila" novalidate>
         ${campoTexto({ nombre: 'nombre', etiqueta: 'Nombre', valor: c?.nombre || '', requerido: true })}
@@ -212,7 +212,7 @@ export function abrirFormCliente({ id = null } = {}) {
           ${campoTexto({ nombre: 'fiadorCedula', etiqueta: 'Cédula del fiador', valor: fi.cedula || '' })}
           ${campoArea({ nombre: 'notas', etiqueta: 'Notas', valor: c?.notas || '' })}
         </div></details>
-        ${boton('Guardar', { tipo: 'submit', bloque: true })}
+        <div class="hoja__pie">${boton('Guardar', { tipo: 'submit', bloque: true })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
@@ -239,7 +239,7 @@ export function abrirFormCliente({ id = null } = {}) {
         calificacion: v.calificacion || null,
       };
       const r = c ? await store.actualizar('clientes', c.id, campos) : await store.crear('clientes', campos);
-      toast(c ? 'Cliente actualizado' : 'Cliente creado', { tipo: 'ok' });
+      if (c) toast('Cliente actualizado', { tipo: 'ok' });
       cerrar(r.id);
     });
   });

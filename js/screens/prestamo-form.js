@@ -14,7 +14,7 @@ import { abrirEnviar } from './enviar.js';
 import { avisoPrestamo } from '../core/mensajes.js';
 import { textoEstadoCuenta } from '../core/clientes.js';
 import { tasaReal, tasaVisible } from '../core/tasa.js';
-import { hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta } from './cuentas.js';
+import { hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta, campoCuenta, ponerCuenta } from './cuentas.js';
 import { abrirFormCliente } from './clientes.js';
 import { elegirCuenta } from '../ui/saldo.js';
 
@@ -29,6 +29,11 @@ const entero = (s) => {
 const fmtPct = (n) => (n == null ? '' : String(n).replace('.', ','));
 /** Cuántas cuotas salen si sabe de cuánto es cada una. */
 export const cuotasPara = (total, valor) => (total > 0 && valor > 0 ? Math.max(1, Math.ceil(total / valor)) : null);
+/** El último préstamo normal a esa persona (ni venta, ni fiado, ni sin cuotas, ni deuda vieja, ni renovado), para repetirlo. */
+export function vezPasada(prestamos, clienteId) {
+  return prestamos.filter((p) => p.clienteId === clienteId && !p.deleted && p.origen !== 'venta' && !p.fiado && !p.abierto && !p.importado && !p.arrastre && p.entregado > 0)
+    .sort((a, b) => b.fechaInicio.localeCompare(a.fechaInicio) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] || null;
+}
 const enlaceAviso = (p, hoyF) => {
   const mensajes = [p.importado // venía de antes: no es un préstamo de hoy
     ? { clave: 'cuenta', titulo: 'Estado de cuenta', texto: textoEstadoCuenta(store.datos(), p.clienteId, hoyF), ref: { clienteId: p.clienteId } }
@@ -44,6 +49,12 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
   const viejo = renovarDe ? store.obtener('prestamos', renovarDe) : null;
   if ((id && !existente) || (renovarDe && !viejo)) { toast('No encontramos ese préstamo', { tipo: 'error' }); return null; }
   if (!existente && !(await asegurarCuenta())) return null;
+  // Sin ningún cliente, lo primero es decir a quién.
+  if (!existente && !viejo && !clienteId && !store.datos().clientes.length) {
+    clienteId = await abrirFormCliente({ titulo: yaPrestado ? '¿Quién te debe?' : '¿A quién le prestaste?' });
+    if (!clienteId) return null;
+    await new Promise((r) => setTimeout(r, 60)); // que esa hoja termine de cerrarse antes de abrir esta
+  }
 
   const d = store.datos();
   const arrastre = viejo ? estadoPrestamo(viejo, d.pagos, hoyF).saldo : (existente?.arrastre || 0);
@@ -74,6 +85,7 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
                  <div class="tarjeta tarjeta--plana"><div class="texto-2">Cliente</div><div class="negrita">${cliViejo?.nombre || 'Cliente'}</div>
                  <div class="texto-2">Saldo anterior: <span class="negrita">${formatoPesos(arrastre)}</span> (se suma al préstamo nuevo)</div></div>`
           : selector({ nombre: 'clienteId', etiqueta: esVenta ? 'Cliente' : 'Cliente', valor: cliId, opciones: opcionesClientes, requerido: true, attrs: cliId ? undefined : { autofocus: true } })}
+        ${!existente && !viejo ? html`<div class="rc2-chips" data-igual hidden><button type="button" class="chip rc2-chip"></button></div>` : ''}
         ${existente?.porCompletar ? html`<div class="banner banner--alerta">Completa lo que sepas. Si no sabes cuánto entregaste, déjalo en 0 y se queda «por completar». Lo que pongas como entregado queda solo como dato: no cambia el saldo de tus cuentas.</div>` : ''}
         ${conCuando ? segmentado({ nombre: 'cuando', etiqueta: '¿Es nuevo o ya te debía?', valor: yaPrestado || existente?.importado === true ? 'antes' : 'hoy', opciones: [{ valor: 'hoy', texto: 'Préstamo nuevo' }, { valor: 'antes', texto: 'Ya me debía' }] }) : ''}
         <div data-hoy>${campoDinero({ nombre: 'entregado', etiqueta: viejo ? 'Plata nueva que entregas' : esVenta ? 'Precio de contado' : '¿Cuánto le prestaste?', valor: v.entregado ?? null, requerido: !viejo })}</div>
@@ -81,15 +93,15 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
           ${campoDinero({ nombre: 'totalDevolver', etiqueta: esVenta ? 'Total que pagará' : '¿Cuánto te devuelve?', valor: v.totalDevolver ?? null, requerido: true })}
           <div data-hoy>${campoTexto({ nombre: 'porcentaje', etiqueta: esVenta ? 'o % de recargo' : 'o % de ganancia', valor: fmtPct(pctIni), placeholder: 'Ej: 20', attrs: { inputmode: 'decimal' } })}</div>
         </div>
+        <label class="hilera toque"><input type="checkbox" name="abierto" ${v.abierto ? crudo('checked') : ''}> <span>Me abona cuando pueda (sin cuotas ni fecha)</span></label>
+        <div data-cuando ${v.abierto ? '' : crudo('hidden')}>${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: v.fechaCobro || '' })}</div>
         <div data-frec class="bi-frec">${segmentado({ nombre: 'frecuencia', etiqueta: '¿Cada cuánto paga?', valor: v.frecuencia, opciones: [{ valor: 'diaria', texto: 'Diario' }, { valor: 'semanal', texto: 'Semanal' }, { valor: 'quincenal', texto: 'Quincenal' }, { valor: 'mensual', texto: 'Mensual' }] })}</div>
         <div class="rejilla-2 bi-dos" data-cuotas>
           ${campoTexto({ nombre: 'numCuotas', etiqueta: '¿En cuántas cuotas?', valor: v.numCuotas ?? '', tipo: 'number', requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
           ${campoDinero({ nombre: 'valorCuota', etiqueta: 'o de cuánto cada una', valor: v.valorCuota ?? null })}
         </div>
-        <label class="hilera toque"><input type="checkbox" name="abierto" ${v.abierto ? crudo('checked') : ''}> <span>Me abona cuando pueda (sin cuotas ni fecha)</span></label>
-        <div data-cuando ${v.abierto ? '' : crudo('hidden')}>${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: v.fechaCobro || '' })}</div>
-        ${sinCuenta ? '' : html`<div data-hoy>${selector({ nombre: 'cuentaId', etiqueta: '¿De cuál cuenta sale?', valor: cuentaIni, opciones: [{ valor: '', texto: 'Elige una cuenta' }, ...cuentas] })}</div>`}
-        ${conCuando ? html`<p class="campo__ayuda" data-antes>Suma a tu cartera y no se descuenta de ninguna cuenta: esa plata ya la habías entregado.</p>` : ''}
+        ${sinCuenta ? '' : html`<div data-hoy>${campoCuenta({ nombre: 'cuentaId', etiqueta: '¿De cuál cuenta sale?', valor: cuentaIni, opciones: cuentas })}</div>`}
+        ${conCuando ? html`<p class="campo__ayuda" data-antes>Para un fiado o una deuda vieja. No descuenta plata de tus cuentas.</p>` : ''}
         <p class="bi-linea" data-linea aria-live="polite"></p>
         <details class="detalles" data-mas><summary>Más opciones</summary><div class="pila">
         <div class="rejilla-2">
@@ -280,11 +292,44 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (!ab) resumen();
     };
 
+    // «Igual que la vez pasada»: un toque llena todo el plan; las fechas quedan las de hoy.
+    const igual = $('[data-igual]', form);
+    const anterior = () => vezPasada(store.datos().prestamos, String(F('clienteId').value || ''));
+    const ofrecer = () => {
+      if (!igual) return;
+      const p = yaDebia() ? null : anterior();
+      igual.hidden = !p;
+      if (p) igual.firstElementChild.textContent = `Igual que la vez pasada: ${formatoPesos(p.entregado)} → ${formatoPesos(p.totalDevolver)}, ${p.numCuotas} cuota${p.numCuotas === 1 ? '' : 's'}`;
+    };
+    igual?.firstElementChild.addEventListener('click', () => {
+      const p = anterior();
+      if (!p) return;
+      F('abierto').checked = false;
+      ponerDinero('entregado', p.entregado);
+      ponerDinero('totalDevolver', p.totalDevolver);
+      ponerDinero('valorCuota', p.valorCuota);
+      F('numCuotas').value = p.numCuotas;
+      ponerCuenta(form, 'frecuencia', p.frecuencia);
+      F('saltar').value = p.saltar;
+      F('moraPorcentaje').value = fmtPct(p.mora?.porcentaje ?? 0);
+      F('moraBase').value = p.mora?.base || 'saldo';
+      F('moraPeriodicidad').value = p.mora?.periodicidad || 'mensual';
+      F('parcial').value = p.parcial;
+      F('exceso').value = p.exceso;
+      ultimo = 'total'; autoTotal = false; moraTocada = true; conPct = true; primeraManual = false; totalAntes = p.totalDevolver;
+      manda = p.valorCuota !== calcularCuota({ totalDevolver: p.totalDevolver, numCuotas: p.numCuotas }) ? 'valor' : 'num';
+      sincronizar('init');
+      el.dispatchEvent(new Event('hoja:sucia'));
+    });
+    ofrecer();
+    if (yaDebia() && !existente && cliId) F('totalDevolver').focus({ preventScroll: true });
+
     const alCambiar = (ev) => {
       const n = ev.target?.name;
       if (!n) return;
-      if (n === 'clienteId') return;
+      if (n === 'clienteId') { ofrecer(); return; }
       sincronizar(n);
+      if (n === 'cuando') ofrecer();
     };
     form.addEventListener('input', alCambiar);
     form.addEventListener('change', alCambiar);
@@ -304,6 +349,8 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
         op.value = c.id; op.textContent = c.nombre;
         selCliente.insertBefore(op, selCliente.querySelector('option[value="__nuevo"]'));
         selCliente.value = c.id;
+        ofrecer();
+        setTimeout(() => F(yaDebia() ? 'totalDevolver' : 'entregado').focus(), 60); // después de que la hoja del cliente devuelva el foco
       });
     }
 
@@ -352,7 +399,7 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
       if (c.cuentaId && c.entregado > salia) {
         const id = await elegirCuenta({ cuentaId: c.cuentaId, valor: c.entregado, anterior: salia });
         if (!id) return;
-        c.cuentaId = id; if (F('cuentaId')) F('cuentaId').value = id;
+        c.cuentaId = id; if (F('cuentaId')) ponerCuenta(form, 'cuentaId', id);
         candidato.cuentaId = id;
       }
       if (existente?.importado === true && c.cuentaId && c.entregado > 0 && !(await confirmar({ titulo: 'Sale plata de tu cuenta', mensaje: `Lo cambiaste a préstamo nuevo: van a salir ${formatoPesos(c.entregado)} de ${store.obtener('cuentas', c.cuentaId)?.nombre || 'tu cuenta'}.`, aceptar: 'Sí, descontar' }))) return;

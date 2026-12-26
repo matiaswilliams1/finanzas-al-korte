@@ -1,4 +1,4 @@
-// Festivos de Colombia (Ley 51 de 1983 / Ley Emiliani). Módulo puro.
+// Festivos de Colombia (Ley 51 de 1983 / Ley Emiliani, y Ley 2578 de 2026: Virgen de Chiquinquirá, 9 de julio). Módulo puro.
 import { sumarDias, diaSemana } from './fechas.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -24,7 +24,7 @@ export function festivosColombia(anio) {
   const P = pascua(anio);
   const lista = [
     ...[[1, 1], [5, 1], [7, 20], [8, 7], [12, 8], [12, 25]].map(([m, d]) => fijo(m, d)),
-    ...[[1, 6], [3, 19], [6, 29], [8, 15], [10, 12], [11, 1], [11, 11]].map(([m, d]) => aLunes(fijo(m, d))),
+    ...[[1, 6], [3, 19], [6, 29], ...(anio >= 2026 ? [[7, 9]] : []), [8, 15], [10, 12], [11, 1], [11, 11]].map(([m, d]) => aLunes(fijo(m, d))),
     sumarDias(P, -3), sumarDias(P, -2), sumarDias(P, 43), sumarDias(P, 64), sumarDias(P, 71),
   ].sort();
   cache.set(anio, lista);

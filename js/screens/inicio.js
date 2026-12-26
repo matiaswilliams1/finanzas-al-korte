@@ -1,28 +1,30 @@
 // «Mi negocio»: el Capital General, cuenta por cuenta, y la cartera con todos los que deben.
-import { registrarPantalla, ir, repintar } from '../ui/router.js';
+import { registrarPantalla, ir, repintar, alEntrar } from '../ui/router.js';
 import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import { estadoGuia, modulosEfectivos } from '../data/esquema.js';
 import { hoy, formatoCorto } from '../core/fechas.js';
 import { formatoPesos as $p } from '../core/dinero.js';
-import { capitalTotal, saldosCuentas } from '../core/capital.js';
+import { capitalTotal, saldosCuentas, unaVez } from '../core/capital.js';
 import { quienMeDebe, clientesEnRuta, ordenarPorRuta, enlaceMapa } from '../core/clientes.js';
 import { textoPromesa } from '../core/promesa.js';
-import { todosLosMovimientos } from '../core/movimientos.js';
-import { estadoPrestamo, cuotasQueDebe, pagosDe } from '../core/prestamos.js';
+import { estadoPrestamo, cuotasQueDebe } from '../core/prestamos.js';
 import { valorInventario } from '../core/inventario.js';
 import { abrirFormCuenta, iniciales, avatarCuenta } from './cuentas.js';
 import { abrirCierre } from './cierre.js';
 import { guardarCopia, diasSinGuardar, subirAGoogle } from './copia.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
-import { abrirAbono, noPago } from './prestamo-acciones.js';
-import { avisoPasos, instalar } from './pasos.js';
+import { abrirAbono, noPago, abrirPromesa } from './prestamo-acciones.js';
+import { avisoPasos, faltaLoBasico, instalar } from './pasos.js';
 import { abrirOrdenarRuta } from './ruta.js';
 
 const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let busqueda = '';
 let abiertaAntes = null; // cómo estaba «los que no deben» antes de buscar
+let alBuscador = false; // en computador, el cursor vuelve al buscador después de anotar
+alEntrar('inicio', /#\/(cliente|prestamo|cuenta)\?/, () => { busqueda = ''; abiertaAntes = null; });
+const conRaton = () => globalThis.matchMedia?.('(hover: hover) and (pointer: fine)').matches;
 
 // Cada cuenta por aparte y la cartera: salen de las mismas cuentas que el total, así que siempre suman exacto.
 export function filasCapital(datos, hoyF) {
@@ -37,9 +39,12 @@ export function filasCapital(datos, hoyF) {
 
 // Lo que entró hoy en abonos: de todos o de un solo cliente.
 export function abonosDeHoy(datos, hoyF, clienteId = null) {
-  const suyos = new Set(datos.prestamos.filter((p) => !p.deleted && (!clienteId || p.clienteId === clienteId)).map((p) => p.id));
-  const lista = clienteId ? [...suyos].flatMap((id) => pagosDe(datos.pagos, id)) : datos.pagos;
-  return lista.filter((g) => !g.deleted && g.tipo === 'pago' && g.fecha === hoyF && suyos.has(g.prestamoId)).reduce((s, g) => s + g.valor, 0);
+  const porCliente = unaVez(datos, 'abonos ' + hoyF, () => { // una sola pasada: la lista pregunta por cada cliente
+    const de = new Map(datos.prestamos.filter((p) => !p.deleted).map((p) => [p.id, p.clienteId])), m = new Map();
+    for (const g of datos.pagos) if (!g.deleted && g.tipo === 'pago' && g.fecha === hoyF && de.has(g.prestamoId)) m.set(de.get(g.prestamoId), (m.get(de.get(g.prestamoId)) || 0) + g.valor);
+    return m;
+  });
+  return clienteId ? porCliente.get(clienteId) || 0 : [...porCliente.values()].reduce((s, v) => s + v, 0);
 }
 
 // Lo que se le puede cobrar hoy: lo vencido más la cuota de hoy, sin contar a quien ya dijo que no (salvo `conNo`).
@@ -92,9 +97,16 @@ export function fraseDelDia(datos, cobros, hoyF) {
   return entro > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(entro)}` : 'Hoy no te queda nadie por cobrar';
 }
 
-// Primero a quienes toca cobrar hoy; dentro de cada grupo, la ruta guardada. Quien no está en ella conserva su orden, al final.
-export function ordenDeCobro(filas, rutaOrden) {
-  return ordenarPorRuta(filas, rutaOrden, (f) => f.p.clienteId, () => '').sort((a, b) => !!b.cobro.ids.length - !!a.cobro.ids.length);
+// Clientes a quienes hoy ya se les anotó un abono o un «No abonó».
+export function atendidosHoy(datos, hoyF) {
+  const ids = new Set(datos.pagos.filter((g) => !g.deleted && g.fecha === hoyF && (g.tipo === 'pago' || g.tipo === 'nopago')).map((g) => g.prestamoId));
+  return new Set(datos.prestamos.filter((p) => !p.deleted && ids.has(p.id)).map((p) => p.clienteId));
+}
+
+// Primero a quienes falta cobrarles hoy, luego los ya atendidos y al final el resto; en cada grupo, la ruta guardada.
+export function ordenDeCobro(filas, rutaOrden, atendidos = new Set()) {
+  const grupo = (f) => (atendidos.has(f.p.clienteId) ? 1 : f.cobro.ids.length ? 0 : 2);
+  return ordenarPorRuta(filas, rutaOrden, (f) => f.p.clienteId, () => '').sort((a, b) => grupo(a) - grupo(b));
 }
 
 function tarjetaCapital(d, h) {
@@ -106,7 +118,7 @@ function tarjetaCapital(d, h) {
   };
   return html`<section class="capital" aria-label="Capital General">
     <div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p>
-      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Mercancía en inventario: ${$p(valorInventario(d))} (no se suma)</p>` : ''}</div>
+      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Aparte, en mercancía: ${$p(valorInventario(d))}</p>` : ''}</div>
     <div class="capital__filas">${filas.map(fila)}</div>
     ${filas.length > 1 ? boton('Cuadrar caja', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
   </section>`;
@@ -132,10 +144,10 @@ function avisoCopia() {
     ${boton('Cómo evitarlo', { variante: 'secundario', attrs: { 'data-accion': 'instalar' } })}
   </div>`;
   const n = diasSinGuardar();
-  if (n < 7) return '';
-  return html`<div class="banner banner--alerta pila pila--chica">
-    <span>${google ? `Llevas ${n} días sin guardar en Google.` : `Llevas ${n} días sin guardar una copia. Si se daña este aparato, se pierde todo.`}</span>
-    ${boton(google ? 'Guardar en Google' : 'Guardar una copia', { variante: 'secundario', attrs: { 'data-accion': google ? 'google' : 'copia' } })}
+  if (n < (google ? 2 : 7)) return '';
+  return html`<div class="banner banner--alerta bi-copia">
+    <span>${google ? `Llevas ${n} días sin guardar en Google.` : `${n} días sin copia: si se daña este aparato, se pierde todo.`}</span>
+    ${boton('Guardar', { variante: 'secundario', chico: true, attrs: { 'data-accion': google ? 'google' : 'copia', 'aria-label': google ? 'Guardar en Google' : 'Guardar una copia' } })}
   </div>`;
 }
 
@@ -145,7 +157,8 @@ function filaCliente(d, p, h, cobro) {
   const rojo = p.diasAtraso > 0 || p.items.some((i) => i.noPagoHoy);
   const promesa = p.items.map((i) => i.promesa).filter(Boolean).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
   const direccion = hoyIds.length ? String(d.clientes.find((c) => c.id === p.clienteId)?.direccion || '').trim() : '';
-  const puedeAbonar = hoyIds.length || p.items.some((i) => i.noPagoHoy);
+  const noPagaron = p.items.filter((i) => i.noPagoHoy).map((i) => i.id);
+  const puedeAbonar = hoyIds.length || noPagaron.length;
   return html`<div class="bi-cliente${hoyIds.length ? ' bi-cliente--hoy' : ''}" data-nombre="${sinTildes(p.nombre)}">
     <a class="bi-fila__cab" href="#/cliente?id=${encodeURIComponent(p.clienteId)}">
       <span class="fila__avatar${rojo ? ' fila__avatar--rojo' : ''}" aria-hidden="true">${iniciales(p.nombre)}</span>
@@ -159,7 +172,8 @@ function filaCliente(d, p, h, cobro) {
     ${direccion ? html`<a class="bi-mapa" href="${enlaceMapa(direccion)}" target="_blank" rel="noopener" aria-label="Ver en el mapa la dirección de ${p.nombre}">${direccion} ↗</a>` : ''}
     ${puedeAbonar ? html`<div class="bi-botones">
       ${boton('Abonó', { attrs: { 'data-accion': 'abono', 'data-id': p.clienteId, 'aria-label': `${p.nombre} abonó` } })}
-      ${hoyIds.length && !abono ? boton('No abonó', { variante: 'secundario', attrs: { 'data-accion': 'nopago', 'data-ids': hoyIds.join(' '), 'aria-label': `${p.nombre} no abonó` } }) : ''}
+      ${noPagaron.length ? boton('¿Cuándo paga?', { variante: 'secundario', attrs: { 'data-accion': 'promesa', 'data-ids': noPagaron.join(' '), 'aria-label': `¿Cuándo paga ${p.nombre}?` } })
+      : hoyIds.length && !abono ? boton('No abonó', { variante: 'secundario', attrs: { 'data-accion': 'nopago', 'data-ids': hoyIds.join(' '), 'aria-label': `${p.nombre} no abonó` } }) : ''}
     </div>` : ''}
   </div>`;
 }
@@ -185,20 +199,22 @@ registrarPantalla('inicio', {
     } else {
       const q = quienMeDebe(d, h);
       const n = q.personas.length;
-      const filas = ordenDeCobro(q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })), d.ajustes.rutaOrden);
+      const filas = ordenDeCobro(q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })), d.ajustes.rutaOrden, atendidosHoy(d, h));
+      const basico = faltaLoBasico();
       const deben = new Set(q.personas.map((p) => p.clienteId));
       const sinDeuda = d.clientes.filter((c) => !deben.has(c.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
       montar(cont, html`<div class="pila bi-inicio">
         <div class="pila bi-lado">
           ${avisoCopia()}
-          ${avisoPasos()}
+          ${basico ? avisoPasos() : ''}
           ${tarjetaCapital(d, h)}
           ${n ? html`<p class="bi-frase">${fraseDelDia(d, filas.map((f) => f.cobro), h)}</p>` : ''}
-          ${todosLosMovimientos(d, h).some((m) => m.fecha === h) ? html`<a class="btn btn--texto bi-movs" href="#/movimientos">Ver movimientos</a>` : ''}
+          <a class="btn btn--texto bi-movs" href="#/movimientos">Ver movimientos</a>
         </div>
         <section class="pila pila--chica" data-cartera>
           <div class="bi-titulo">
-            <h2 class="seccion-titulo">Cartera general${n ? ` · ${n} ${n === 1 ? 'cliente' : 'clientes'}` : ''}</h2>
+            <div><h2 class="seccion-titulo">Cartera general</h2>
+            ${n ? html`<p class="bi-cuantos">${n === 1 ? '1 cliente te debe' : `${n} clientes te deben`}</p>` : ''}</div>
             ${n > 1 && clientesEnRuta(d, h).length > 1 ? boton('Ordenar ruta', { variante: 'secundario', chico: true, attrs: { 'data-accion': 'ruta' } }) : ''}
           </div>
           ${d.clientes.length > 8 ? html`<input type="search" class="campo__control" data-buscar placeholder="Buscar cliente" aria-label="Buscar cliente" value="${busqueda}">` : ''}
@@ -207,6 +223,7 @@ registrarPantalla('inicio', {
           <p class="texto-2" data-nadie hidden>No hay ningún cliente con ese nombre</p>
           ${sinDeuda.length ? html`<details class="detalles bi-otras"><summary>Ver clientes que no deben (${sinDeuda.length})</summary>
             <div class="lista">${sinDeuda.map((c) => fila({ titulo: c.nombre, ruta: `cliente?id=${c.id}`, attrs: { 'data-nombre': sinTildes(c.nombre) } }))}</div></details>` : ''}
+          ${basico ? '' : avisoPasos()}
         </section>
       </div>`);
     }
@@ -226,6 +243,21 @@ registrarPantalla('inicio', {
     filtrar();
     const alBuscar = (ev) => { if (ev.target.matches('[data-buscar]')) { busqueda = ev.target.value; filtrar(); } };
     cont.addEventListener('input', alBuscar);
+    // Con algo escrito, tocarlo lo selecciona todo: se escribe el siguiente nombre encima.
+    const alTocar = (ev) => { if (ev.target.matches('[data-buscar]') && ev.target.value) ev.target.select(); };
+    const alEnter = (ev) => {
+      if (ev.key !== 'Enter' || !ev.target.matches('[data-buscar]') || !busqueda) return;
+      const vistos = [...cont.querySelectorAll('[data-nombre]:not([hidden])')];
+      if (vistos.length === 1) (vistos[0].matches('a') ? vistos[0] : vistos[0].querySelector('a')).click();
+    };
+    cont.addEventListener('click', alTocar);
+    cont.addEventListener('keydown', alEnter);
+    if (alBuscador && buscar) { alBuscador = false; setTimeout(() => cont.querySelector('[data-buscar]')?.focus({ preventScroll: true })); }
+    const anotado = () => { // lo anotado: sale la lista completa para seguir con el siguiente
+      busqueda = '';
+      alBuscador = conRaton();
+      repintar();
+    };
 
     const quitarClics = delegar(cont, 'click', '[data-accion]', async (ev, el) => {
       const a = el.dataset.accion;
@@ -234,19 +266,25 @@ registrarPantalla('inicio', {
         else if (a === 'cuenta') await abrirFormCuenta();
         else if (a === 'importar') ir('importar');
         else if (a === 'cuadrar') await abrirCierre();
-        else if (a === 'cartera') cont.querySelector('[data-cartera]').scrollIntoView({ behavior: 'instant' });
+        else if (a === 'cartera') {
+          cont.querySelector('[data-cartera]').scrollIntoView({ behavior: 'instant' });
+          if (conRaton()) buscar?.focus({ preventScroll: true });
+        }
+        else if (a === 'promesa') await abrirPromesa(el.dataset.ids.split(' '));
         else if (a === 'ruta') await abrirOrdenarRuta();
         else if (a === 'copia') { if (await guardarCopia()) repintar(); }
         else if (a === 'google') await subirAGoogle();
         else if (a === 'instalar') await instalar();
-        else if (a === 'abono') await abrirAbono(el.dataset.id, { soloHoy: true });
+        else if (a === 'abono') { if (await abrirAbono(el.dataset.id, { soloHoy: true })) anotado(); }
         else if (a === 'nopago') {
           if (el.disabled || toqueRepetido(ev)) return;
           el.disabled = true; // evita doble toque mientras se guarda
+          const antes = store.datos().pagos.length;
           try { for (const id of el.dataset.ids.split(' ')) await noPago(id); } finally { el.disabled = false; }
+          if (store.datos().pagos.length > antes) anotado();
         }
       } catch (e) { console.error('Mi negocio:', e?.message); toast('No se pudo guardar. Intenta de nuevo', { tipo: 'error' }); }
     });
-    return () => { quitarClics(); cont.removeEventListener('input', alBuscar); };
+    return () => { quitarClics(); cont.removeEventListener('input', alBuscar); cont.removeEventListener('click', alTocar); cont.removeEventListener('keydown', alEnter); };
   },
 });

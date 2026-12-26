@@ -1,6 +1,5 @@
 // Unión de documentos por registro (módulo puro). Gana el updatedAt más reciente; nunca se pierde un id.
 import { COLECCIONES, VERSION_ESQUEMA, FECHA_FABRICA } from './esquema.js';
-import { unirEdiciones } from '../core/deudas.js';
 
 function estable(v) {
   return JSON.stringify(v, (k, x) =>
@@ -15,8 +14,13 @@ export const horaTras = (previa, en = new Date().toISOString()) => (previa && pr
 /** ¿`de` trae algo que `a` no tiene, o lo trae más reciente? */
 export function traeAlgo(de, a) {
   for (const [c, lista] of Object.entries(de.colecciones || {})) {
-    const horas = new Map((a.colecciones?.[c] || []).map((r) => [r.id, r.updatedAt || '']));
-    for (const r of lista || []) if (!horas.has(r.id) || (r.updatedAt || '') > horas.get(r.id)) return true;
+    const suyos = new Map((a.colecciones?.[c] || []).map((r) => [r.id, r]));
+    for (const r of lista || []) {
+      const s = suyos.get(r.id), h = r.updatedAt || '', hs = s?.updatedAt || '';
+      if (!s || h > hs) return true;
+      // A la misma hora y distinto (dos celulares corrigieron lo que anotó uno adelantado): hay que pasar el que gana, o cada uno se quedaría con el suyo.
+      if (h === hs && r !== s && JSON.stringify(r) !== JSON.stringify(s) && unirRegistros(s, r) === r && estable(r) !== estable(s)) return true;
+    }
   }
   return (de.ajustes?.updatedAt || '') > (a.ajustes?.updatedAt || '');
 }
@@ -28,11 +32,11 @@ export function unirRegistros(a, b) {
   const ub = b.updatedAt || '';
   if (ua !== ub) return ua > ub ? a : b;
   if (!!a.deleted !== !!b.deleted) return a.deleted ? a : b;
-  return estable(a) >= estable(b) ? a : b;
+  return JSON.stringify(a) === JSON.stringify(b) || estable(a) >= estable(b) ? a : b; // casi siempre son iguales: ordenarlos para comparar tarda diez veces más
 }
 
 const NO_SON_DATOS = new Set(['categorias', 'negocios', 'fotos', 'actividad', 'logros', 'historial']); // los crea la app o la guía
-export const tieneDatos = (doc) => COLECCIONES.some((c) => !NO_SON_DATOS.has(c) && doc.colecciones?.[c]?.length);
+const tieneDatos = (doc) => COLECCIONES.some((c) => !NO_SON_DATOS.has(c) && doc.colecciones?.[c]?.length);
 
 // Gana el bloque más reciente, pero las claves que solo trae el otro (módulos, guía, calendario) se conservan.
 // Si un lado no tiene datos propios (celular nuevo, «Saltar» la guía), mandan los ajustes del que sí tiene.
@@ -59,11 +63,43 @@ function unirCuentas(a, b) {
   return { ...g, saldoInicial: p.saldoInicial, saldoPorPoner: false, ...(t && { updatedAt: new Date(t + 1).toISOString() }) };
 }
 
+// Al borrar un préstamo se borran sus abonos. Si queda uno vivo, lo recibió otro celular que no se había enterado: esa plata sí entró.
+// Vuelve el préstamo con lo que se borró al tiempo con él (abonos, mercancía), y el que renovó sigue renovado.
+function revivirPrestamos(cols, local, remoto) {
+  const vivo = new Set(cols.pagos.filter((g) => !g.deleted && g.tipo === 'pago').map((g) => g.prestamoId));
+  const vuelven = cols.prestamos.filter((p) => p.deleted && vivo.has(p.id));
+  // Como estaba en cada aparato, si sirve: lo borrado hace días ya no trae sus datos, pero el otro sí.
+  const como = (c, id, sirve) => [local, remoto].map((d) => d.colecciones?.[c]?.find((x) => x.id === id)).filter((x) => x && sirve(x));
+  const viva = (r, x) => ({ ...x, deleted: false, borradoCon: undefined, updatedAt: horaTras(r.updatedAt, r.updatedAt) });
+  for (const p of vuelven) {
+    const datos = como('prestamos', p.id, (x) => x.clienteId);
+    if (!datos.length) continue;
+    const suyo = datos.reduce(unirRegistros), desde = Date.parse(p.updatedAt) - 2000;
+    for (const c of ['pagos', 'movInventario']) {
+      cols[c] = cols[c].map((r) => {
+        if (!r.deleted || Date.parse(r.updatedAt) < desde) return r;
+        const con = como(c, r.id, (x) => x.prestamoId === p.id || (x.id === suyo.ventaId && x.productoId));
+        return con.length ? viva(r, con.reduce(unirRegistros)) : r;
+      });
+    }
+    cols.prestamos = cols.prestamos.map((r) => (r.id === p.id ? viva(r, suyo) : r));
+  }
+  // También si siguió vivo porque el otro celular lo corrigió después de borrado aquí: lo que se borró con él vuelve, y el que renovó sigue renovado.
+  const sigue = new Map(cols.prestamos.filter((p) => !p.deleted).map((p) => [p.id, p]));
+  for (const c of ['pagos', 'movInventario']) cols[c] = cols[c].map((r) => (r.deleted && sigue.has(r.borradoCon) ? viva(r, r) : r));
+  const renovo = new Map([...sigue.values()].filter((p) => p.renovadoDe).map((p) => [p.renovadoDe, p.id]));
+  cols.prestamos = cols.prestamos.map((r) => {
+    const era = !r.deleted && !r.renovadoEn && renovo.has(r.id) && como('prestamos', r.id, (x) => x.renovadoEn === renovo.get(r.id))[0];
+    return era ? viva(r, { ...r, estado: era.estado, fechaEstado: era.fechaEstado, renovadoEn: era.renovadoEn }) : r;
+  });
+}
+
 // La app no deja borrar un cliente con deudas, un producto con movimientos ni una cuenta con plata que entró o salió.
 // Si un celular lo borró mientras el otro lo usaba, vuelve: si no, quedaría una deuda «Sin nombre» o plata por fuera del Capital.
 function revivirUsados(cols, local, remoto) {
+  revivirPrestamos(cols, local, remoto);
   const vivos = (c) => cols[c].filter((r) => !r.deleted);
-  const sinPrestamo = new Set(cols.prestamos.filter((p) => p.deleted).map((p) => p.id)); // sus abonos no cuentan ni se ven
+  const sinPrestamo = new Set(cols.prestamos.filter((p) => p.deleted).map((p) => p.id)); // ya no hay de dónde devolverlo: sus abonos no cuentan ni se ven
   const usados = {
     clientes: () => vivos('prestamos').map((p) => p.clienteId),
     productos: () => vivos('movInventario').map((m) => m.productoId),
@@ -89,12 +125,12 @@ export function unirDocumentos(local, remoto) {
   // También las colecciones desconocidas (de una versión futura): nunca se pierden al unir.
   const nombres = new Set(COLECCIONES);
   for (const doc of [local, remoto]) for (const [c, l] of Object.entries(doc.colecciones || {})) if (Array.isArray(l)) nombres.add(c);
-  // Los pagos primero: unir una deuda editada en dos aparatos necesita los de ambos.
+  // pagosDeuda va primero: es el orden en que ya se venía guardando el archivo.
   for (const c of [...nombres].sort((x, y) => (y === 'pagosDeuda') - (x === 'pagosDeuda'))) {
     const mapa = new Map();
     for (const r of [...(local.colecciones?.[c] || []), ...(remoto.colecciones?.[c] || [])]) {
       const previo = mapa.get(r.id);
-      mapa.set(r.id, (c === 'deudas' && previo && unirEdiciones(previo, r, colecciones.pagosDeuda)) || (c === 'cuentas' ? unirCuentas : unirRegistros)(previo, r));
+      mapa.set(r.id, (c === 'cuentas' ? unirCuentas : unirRegistros)(previo, r));
     }
     colecciones[c] = [...mapa.values()].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   }
@@ -111,6 +147,11 @@ export function unirDocumentos(local, remoto) {
 // ---------- Volver a una copia y cuentas repetidas ----------
 const NO_VOLVER = new Set(['fotos', 'actividad', 'logros', 'historial']); // las fotos no se tocan; lo demás lo anota la app sola
 const sinMarca = (r) => estable({ ...r, updatedAt: undefined });
+// Casi todos los registros son iguales dato por dato: solo los demás se ordenan y se comparan como texto, que es lo demorado.
+const iguales = (a, b) => {
+  const k = Object.keys(a);
+  return (k.length === Object.keys(b).length && k.every((x) => (x === 'updatedAt' ? x in b : a[x] !== undefined && a[x] === b[x]))) || sinMarca(a) === sinMarca(b);
+};
 
 // Deja `actual` como `copia` (ambos ya migrados). Todo queda con la hora `en` para que gane al unir con Drive u otro celular.
 // Devuelve el documento nuevo (no muta), cuántos registros cambian a la vista y si la copia trae algo borrado o cambiado aquí después.
@@ -118,7 +159,8 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
   const todos = [actual, copia].flatMap((d) => Object.values(d.colecciones).flat()).map((r) => r.updatedAt || '');
   const tope = todos.reduce((m, x) => (x > m ? x : m), '');
   const t = horaTras(tope, en); // un reloj adelantado no le gana a volver
-  const colecciones = {};
+  const colecciones = {}, siguen = new Set((copia.colecciones.prestamos || []).filter((p) => !p.deleted).map((p) => p.id));
+  const suVenta = new Map((actual.colecciones.prestamos || []).filter((p) => p.ventaId).map((p) => [p.ventaId, p.id]));
   let cambios = 0, traeViejo = false;
   for (const c of new Set([...Object.keys(actual.colecciones), ...Object.keys(copia.colecciones)])) {
     const mios = new Map((actual.colecciones[c] || []).map((r) => [r.id, r]));
@@ -127,12 +169,12 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
     colecciones[c] = [...new Set([...mios.keys(), ...suyos.keys()])].sort().map((id) => {
       const mio = mios.get(id), suyo = suyos.get(id);
       const queda = suyo && !suyo.deleted;
-      const hay = mio && !mio.deleted;
-      if (queda && (!hay || sinMarca(mio) !== sinMarca(suyo))) {
+      const hay = mio && !mio.deleted, con = mio && c !== 'prestamos' && (mio.prestamoId || suVenta.get(id));
+      if (queda && (!hay || !iguales(mio, suyo))) {
         cambios++;
         if (mio && (mio.deleted || (mio.updatedAt || '') > (suyo.updatedAt || ''))) traeViejo = true;
       } else if (!queda && hay) cambios++;
-      return queda ? { ...suyo, updatedAt: t, ...(suyo.saldoPorPoner && { saldoQuitado: t }) } : { ...(mio || suyo), deleted: true, updatedAt: t };
+      return queda ? { ...suyo, updatedAt: t, ...(suyo.saldoPorPoner && { saldoQuitado: t }) } : { ...(mio || suyo), deleted: true, updatedAt: t, ...(con && { borradoCon: siguen.has(con) ? undefined : hay ? con : mio.borradoCon }) };
     });
   }
   // El calendario es de la cuenta de Google: se queda el de ahora. Las listas de «ya hecho» que la copia no traía quedan vacías.
@@ -145,9 +187,21 @@ export function volverADocumento(actual, copia, ajustesCopia, en = new Date().to
 
 // De lo borrado solo queda la marca: nombre, cédula, dirección y demás datos de la persona no siguen guardados ni viajan en las copias o en Drive.
 // Las fotos no: su marca dice qué archivo falta quitar.
+// Devuelve el mismo documento si no había nada que quitar.
 export function soloLaMarca(doc, antesDe) {
-  const vaciar = (r) => (r.deleted && (r.updatedAt || '') < antesDe ? { id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, deleted: true } : r);
-  return { ...doc, colecciones: Object.fromEntries(Object.entries(doc.colecciones).map(([c, l]) => [c, c === 'fotos' ? l : l.map(vaciar)])) };
+  let quito = false;
+  const vaciar = (r) => {
+    if (!r.deleted || (r.updatedAt || '') >= antesDe || Object.keys(r).length <= 4) return r;
+    if (r.borradoCon && antesDe !== '9999') { // a qué préstamo y cuánto, sin la nota ni de quién era: hace falta si el préstamo vuelve
+      if (!r.nota && !r.motivo) return r;
+      quito = true;
+      return { ...r, nota: undefined, motivo: undefined };
+    }
+    quito = true;
+    return { id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, deleted: true };
+  };
+  const colecciones = Object.fromEntries(Object.entries(doc.colecciones).map(([c, l]) => [c, c === 'fotos' ? l : l.map(vaciar)]));
+  return quito ? { ...doc, colecciones } : doc;
 }
 
 const nombreCuenta = (c) => `${String(c.nombre || '').normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase()}|${c.tipo || ''}`;

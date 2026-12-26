@@ -6,12 +6,14 @@ import * as store from '../data/store.js';
 import * as auth from '../data/auth.js';
 import * as sync from '../data/sync.js';
 import { modulosEfectivos } from '../data/esquema.js';
-import { hoy, formatoCorto } from '../core/fechas.js';
+import { hoy, formatoFecha } from '../core/fechas.js';
 import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
+import { pedir, enBase64 } from '../ui/nativo.js';
 import { guardarCopia, recuperar } from './copia.js';
+import { cambiarPin, sacarPin, pintarSeguridad } from './candado.js';
 
-const VERSION_APP = '5.1'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '5.3'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => localStorage.getItem('finanzas-al-korte.modo') === 'google';
 
 function ultimaVez() {
@@ -19,7 +21,7 @@ function ultimaVez() {
   if (!iso) return 'Todavía no se ha guardado en Google.';
   const t = new Date(iso);
   const hora = t.toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' });
-  return `Última vez que se guardó en Google: ${hoy(t) === hoy() ? 'hoy' : formatoCorto(hoy(t))}, ${hora}`;
+  return `Última vez que se guardó en Google: ${hoy(t) === hoy() ? 'hoy' : formatoFecha(hoy(t))}, ${hora}`;
 }
 
 async function entrarConGoogle(el) {
@@ -63,6 +65,7 @@ async function borrarTodo() {
   if (!ok) return;
   if (hay && !(await guardarCopia())) { toast('No se borró nada: primero guarda la copia', { tipo: 'error', duracion: 6000 }); return; }
   await store.borrarTodo();
+  localStorage.removeItem('finanzas-al-korte.copia'); // si no, Primeros pasos diría que lo nuevo ya tiene copia
   await import('./clientes.js').then((m) => m.soltarFotosHuerfanas()).catch(() => {}); // antes de salir: si después entra con Google, la base de aquí no se vuelve a abrir
   await import('./importar.js').then((m) => m.guardarTexto('')).catch(() => {}); // la lista pegada sin guardar
   if (esGoogle()) ir('guia', {}, { reemplaza: true }); else aLaEntrada();
@@ -80,7 +83,7 @@ registrarPantalla('ajustes', {
     montar(cont, html`<div class="pila pila--grande">
       <div class="lista">${fila({ titulo: 'Primeros pasos', subtitulo: 'Lo que falta por llenar y cómo se usa', ruta: 'pasos' })}</div>
       <section class="pila pila--chica">
-        <h2 class="seccion-titulo">Mi cuenta</h2>
+        <h2 class="seccion-titulo">Cuenta de Google</h2>
         <div class="tarjeta pila">
           ${esGoogle()
             ? html`<div><p class="negrita">${auth.sesionGuardada()?.email || ''}</p><p class="texto-2" data-ultima>${ultimaVez()}</p></div>
@@ -88,6 +91,11 @@ registrarPantalla('ajustes', {
             : html`<p class="texto-2">Tus datos están solo en este aparato. Con Google quedan en tu propio Drive y los ves también en otro celular o computador.</p>
                 ${boton('Entrar con Google', { bloque: true, attrs: { 'data-accion': 'entrar', disabled: !auth.disponible() } })}`}
         </div>
+      </section>
+
+      <section class="pila pila--chica">
+        <h2 class="seccion-titulo">Seguridad</h2>
+        <div class="tarjeta pila" data-seguridad></div>
       </section>
 
       <section class="pila pila--chica">
@@ -104,6 +112,7 @@ registrarPantalla('ajustes', {
         <div class="tarjeta pila">
           ${campoTexto({ nombre: 'hora', etiqueta: 'Hora del recordatorio', tipo: 'time', valor: aj.horaRecordatorio || '', attrs: { 'data-ajuste': 'hora' } })}
           ${boton('Agregar a mi calendario', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'calendario' } })}
+          <p class="campo__ayuda">Tu calendario te recuerda anotar. No le escribe a nadie.</p>
         </div>
       </section>
 
@@ -123,9 +132,13 @@ registrarPantalla('ajustes', {
       <p class="texto-3 pequeno centro">Finanzas al Korte · versión ${VERSION_APP}</p>
     </div>`);
 
+    const seguridad = () => { const c = $('[data-seguridad]', cont); if (c) pintarSeguridad(c); };
+    seguridad();
     const fallo = (que) => (e) => { console.error('Ajustes:', e?.message); toast(que, { tipo: 'error' }); };
     const acciones = {
       entrar: (el) => entrarConGoogle(el),
+      pin: () => cambiarPin().then(seguridad),
+      'sin-pin': () => sacarPin().then(seguridad),
       salir: () => cerrarSesion(),
       copia: () => guardarCopia(),
       recuperar: () => $('[data-ajuste="archivo"]', cont).click(),
@@ -134,7 +147,10 @@ registrarPantalla('ajustes', {
         const { horaRecordatorio: principal } = store.ajustes();
         if (!principal) { toast('Primero elige la hora del recordatorio', { tipo: 'error' }); return; }
         // La principal va primero: conserva el mismo evento si ya lo habías agregado.
-        const quedo = await descargarArchivo('finanzas-al-korte-recordatorio.ics', generarICS([principal, ...horasDeAviso(store.ajustes()).filter((x) => x !== principal)], hoy()), 'text/calendar;charset=utf-8');
+        const nombre = 'finanzas-al-korte-recordatorio.ics', tipo = 'text/calendar;charset=utf-8';
+        const ics = generarICS([principal, ...horasDeAviso(store.ajustes()).filter((x) => x !== principal)], hoy());
+        if (await pedir?.('abrir-archivo', { nombre, tipo: 'text/calendar', base64: await enBase64(new Blob([ics])) }).catch(() => false)) return; // el APK y el EXE lo abren en el calendario
+        const quedo = await descargarArchivo(nombre, ics, tipo);
         if (quedo) toast('Abre el archivo para agregarlo a tu calendario', { tipo: 'ok' });
         else toast('No se guardó el recordatorio', { tipo: 'error' });
       },

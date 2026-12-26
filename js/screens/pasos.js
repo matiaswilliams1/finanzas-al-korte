@@ -4,6 +4,7 @@ import { modulosEfectivos } from '../data/esquema.js';
 import { registrarPantalla, ir, repintar } from '../ui/router.js';
 import { html, montar, delegar, boton, fila, icono, campoTexto, errorCampo, abrirHoja, toast, $ } from '../ui/ui.js';
 import { pintarRecibo } from '../ui/recibo.js';
+import { instalada } from '../ui/nativo.js';
 import { pasos, productosPorCompletar, clientesSinCelular } from '../core/pasos.js';
 import { leerCelular } from '../core/clientes.js';
 import { hoy, sumarDias } from '../core/fechas.js';
@@ -22,10 +23,13 @@ function misPasos() {
   const aj = store.ajustes();
   return pasos(store.datos(), {
     vende: modulosEfectivos(aj).has('compraventa'), google: esGoogle(), copia: !!localStorage.getItem('finanzas-al-korte.copia'),
-    instalada: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+    instalada: instalada(),
     visto: !!aj.pasos?.visto, nadieDebe: !!aj.pasos?.nadieDebe, iphone: navigator.standalone === false && !esGoogle(),
   });
 }
+
+/** Falta lo que hace que las cuentas salgan bien: el renglón va arriba. */
+export const faltaLoBasico = () => misPasos().some((p) => !p.listo && ['plata', 'productos', 'deudas'].includes(p.clave));
 
 /** El renglón de «Mi negocio»: sale mientras falte algo y no lo hayan quitado. */
 export function avisoPasos() {
@@ -154,8 +158,9 @@ export const LECCIONES = [
   ['Vendiste', 'En «+ Anotar», toca «Vendí», escoge el producto y si te pagan «De contado», «Después» o «En cuotas». El inventario baja solo.',
     () => html`<div class="lista"><div class="fila"><span class="fila__avatar">C</span><div class="fila__cuerpo"><div class="fila__titulo">Cera</div><div class="fila__sub">Quedan 22</div></div><strong>$18.000</strong></div></div>`],
   ['Mándale su cuenta', 'Al guardar sale un botón de WhatsApp. Tócalo y le envías esta imagen: lo que compró, lo que abonó y lo que debe.', reciboEjemplo],
-  ['Tu Capital General', 'Es tu efectivo, lo que tienes en cada banco y lo que te deben. Está arriba, en «Mi negocio».',
-    () => capital(html`<p class="capital__rotulo">Capital General</p><p class="negrita pasos__total">$1.600.000</p>${renglon('Efectivo', '$400.000')}${renglon('Nequi', '$630.000')}${renglon('Cartera general', '$570.000')}`)],
+  ['Tu Capital General', 'Es tu efectivo, lo que tienes en cada banco y lo que te deben. Está arriba, en «Mi negocio». Lo que tú debes no se resta.',
+    () => capital(html`<div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:10">$1.600.000</p></div>
+      <div class="capital__filas">${renglon('Efectivo', '$400.000')}${renglon('Nequi', '$630.000')}${renglon('Cartera general', '$570.000')}</div>`)],
   ['Cuadra la caja', 'Al final del día cuenta tu plata y toca «Cuadrar caja»: la app te dice si sobra o falta.',
     () => capital(html`${renglon('Efectivo', '$400.000')}<span class="btn btn--primario btn--bloque">Cuadrar caja</span>`)],
   ['¿Te equivocaste?', 'Toca «Deshacer» apenas guardas. Si fue antes, toca lo que anotaste y edítalo o bórralo.',

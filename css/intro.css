@@ -63,5 +63,11 @@
 .intro__destello { inset: -19.6% auto auto 40.35%; width: 16%; aspect-ratio: 1; background: radial-gradient(closest-side, #fff, transparent) center / 100% 5% no-repeat, radial-gradient(closest-side, #fff, transparent) center / 5% 100% no-repeat, radial-gradient(closest-side, rgba(170, 205, 255, .9), transparent) center / 34% 34% no-repeat; animation: intro-destello .6s 1.55s both; }
 @keyframes intro-destello { 0%, 100% { transform: scale(0); } 40% { transform: scale(1) rotate(20deg); } }
 
+/* Las demás veces del día: el logo ya armado, listo para viajar. */
+.intro-corta .intro__logo, .intro-corta .intro__logo * { animation: none; }
+.intro-corta :is(.intro__estela, .intro__golpe, .intro__calor, .intro__filo, .intro__destello, .intro__pasa) { display: none; }
+/* Mientras sale, los toques ya son de la app. */
+.intro-sale .intro { pointer-events: none; }
+
 /* Mientras carga la imagen, todo espera quieto */
 html:not(.intro-ya) .intro *, html:not(.intro-ya) .intro *::before, html:not(.intro-ya) .intro *::after { animation-play-state: paused; }

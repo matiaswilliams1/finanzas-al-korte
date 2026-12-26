@@ -2,6 +2,7 @@
 import * as store from '../data/store.js';
 import { html, $, $$, montar, toast, abrirHoja, boton, segmentado, campoTexto, errorCampo } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
+import { pedir, enAndroid, enBase64 } from '../ui/nativo.js';
 import { pintarRecibo } from '../ui/recibo.js';
 import { recibo } from '../core/recibo.js';
 import { enlaceWhatsApp, enlaceWhatsAppLibre, leerCelular, nombreSaludo } from '../core/clientes.js';
@@ -42,7 +43,7 @@ export function abrirEnviar(clienteId, mensajes) {
       const rotulo = (compartir) => {
         principal.textContent = compartir ? 'Enviar imagen' : 'Copiar imagen y abrir WhatsApp';
         $('[data-ayuda]', el).textContent = compartir
-          ? `En WhatsApp, escoge ${c ? `a ${nombreSaludo(c.nombre, c.trato)}` : 'el chat'}: va la imagen con el mensaje.`
+          ? `${enAndroid ? 'Va' : `En WhatsApp, escoge ${c ? `a ${nombreSaludo(c.nombre, c.trato)}` : 'el chat'}: va`} la imagen con el mensaje.` // en el APK se abre de una vez el chat
           : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`;
       };
 
@@ -68,14 +69,14 @@ export function abrirEnviar(clienteId, mensajes) {
         liberar();
         img.hidden = true; img.removeAttribute('src'); falta.replaceChildren();
         imprimir.hidden = true; principal.disabled = true; armando.hidden = false; armando.textContent = 'Armando la imagen…';
-        rotulo(tactil && !!navigator.canShare);
+        rotulo(enAndroid || (tactil && !!navigator.canShare));
         $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, m.texto);
         try {
           const r = recibo(store.datos(), m.ref, hoy());
           const lienzo = await pintarRecibo(r, store.urlFoto);
           const jpg = await aBlob(lienzo, 'image/jpeg');
           const archivo = new File([jpg], `${m.clave}-${sinTildes(c?.nombre || '') || 'recibo'}.jpg`, { type: 'image/jpeg' });
-          const compartir = tactil && !!navigator.canShare?.({ files: [archivo] });
+          const compartir = enAndroid || (tactil && !!navigator.canShare?.({ files: [archivo] }));
           const png = compartir ? null : await aBlob(lienzo, 'image/png'); // listo antes del toque
           if (mio !== turno) return;
           listo = { archivo, png, compartir };
@@ -107,12 +108,13 @@ export function abrirEnviar(clienteId, mensajes) {
         const { archivo, png, compartir } = listo;
         const bajar = async (que) => {
           const r = await descargarArchivo(archivo.name, archivo, archivo.type);
-          if (r !== 'compartir') toast(r ? `${que}: la imagen quedó en Descargas. Adjúntala en el chat.` : `${que}. Toca otra vez o usa «Solo el texto».`, { tipo: 'error', duracion: 8000 });
+          if (r !== 'compartir') toast(r ? `${que}: la imagen quedó ${pedir ? 'guardada' : 'en Descargas'}. Adjúntala en el chat.` : `${que}. Toca otra vez o usa «Solo el texto».`, { tipo: 'error', duracion: 8000 });
         };
         principal.disabled = true;
         try {
           if (compartir) {
-            await navigator.share({ files: [archivo], text: m.texto }); // sin esperas antes: el navegador exige el toque
+            if (enAndroid) await pedir('compartir', { nombre: archivo.name, tipo: archivo.type, base64: await enBase64(archivo), texto: m.texto, telefono: telefono || '' });
+            else await navigator.share({ files: [archivo], text: m.texto }); // sin esperas antes: el navegador exige el toque
             cerrar();
           } else {
             const chat = enlaceWhatsAppLibre(telefono, m.texto);
@@ -128,6 +130,7 @@ export function abrirEnviar(clienteId, mensajes) {
 
       $('button', imprimir).addEventListener('click', () => {
         imprimiendo(true);
+        if (enAndroid) { pedir('imprimir').catch(() => toast('No se pudo imprimir', { tipo: 'error' })).then(() => imprimiendo(false)); return; }
         window.addEventListener('afterprint', () => imprimiendo(false), { once: true });
         try { window.print(); } catch { imprimiendo(false); }
       });

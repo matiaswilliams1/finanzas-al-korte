@@ -1,14 +1,24 @@
 // Saldos de cuentas, cartera, patrimonio neto y flujos de caja. Módulo puro.
 // No importa motores de otras piezas: lee los campos del esquema.
 import { estadoPrestamo, pagadoDeMas, pagosDe } from './prestamos.js';
-import { hoy as hoyBogota } from './fechas.js';
-import { opcionesPago } from './anotar.js';
+import { hoy as hoyBogota, compararFechas } from './fechas.js';
 
 const vivos = (l) => (l || []).filter((x) => !x.deleted);
 const por = (lista, id) => vivos(lista).find((x) => x.id === id);
 
+// El guardado entrega los datos congelados, y otros nuevos cada vez que algo cambia: lo ya calculado con ellos sirve hasta entonces.
+const yaHecho = new WeakMap();
+export function unaVez(datos, que, calcular) {
+  if (!Object.isFrozen(datos)) return calcular();
+  if (!yaHecho.has(datos)) yaHecho.set(datos, new Map());
+  const m = yaHecho.get(datos);
+  if (!m.has(que)) m.set(que, calcular());
+  return m.get(que);
+}
+
 // Todo lo que mueve una cuenta (sin el saldo inicial). Cada entrada: { cuentaId, fecha, valor con signo, titulo, detalle, ref, c, transferencia }.
-export function entradas(datos) {
+export const entradas = (datos) => unaVez(datos, 'entradas', () => sacarEntradas(datos));
+function sacarEntradas(datos) {
   const cuentas = vivos(datos.cuentas), clientes = vivos(datos.clientes), cats = vivos(datos.categorias);
   const nombreCuenta = (id) => (cuentas.find((c) => c.id === id) || {}).nombre || 'otra cuenta';
   const porId = (l) => new Map(vivos(l).reverse().map((x) => [x.id, x])); // al revés: gana el primero, como find
@@ -40,40 +50,11 @@ export function entradas(datos) {
     poner(g.cuentaId, g.fecha, g.valor, `Abono de ${nombreCliente(p && p.clienteId)}`, g.nota, 'pagos', g.id, g.createdAt, false, (p && p.negocioId) || 'neg-prestamos');
   }
 
-  // v2: inventario, servicios, comisiones, deudas y tarjetas.
+  // v2: inventario.
   const negProd = (m) => m.negocioId || (prods.get(m.productoId) || {}).negocioId || 'neg-personal';
   for (const m of vivos(datos.movInventario)) {
     if (m.tipo === 'compra') poner(m.cuentaId, m.fecha, -m.valor, `Compra · ${nombreProducto(m.productoId)}`, m.nota, 'movInventario', m.id, m.createdAt, false, negProd(m));
     else if (m.tipo === 'venta') poner(m.cuentaId, m.fecha, m.valor, `Venta · ${nombreProducto(m.productoId)}`, m.nota, 'movInventario', m.id, m.createdAt, false, negProd(m));
-  }
-  for (const s of vivos(datos.serviciosPrestados)) {
-    if (s.estado !== 'cobrado') continue;
-    const nombre = s.descripcion || (por(datos.servicios, s.servicioId) || {}).nombre || 'servicio';
-    poner(s.cuentaId, s.fechaCobro || s.fecha, s.valor, `Servicio · ${nombre}`, s.nota, 'serviciosPrestados', s.id, s.createdAt, false, s.negocioId || 'neg-servicios');
-  }
-  for (const k of vivos(datos.comisiones)) {
-    if (k.estado === 'cobrada') poner(k.cuentaId, k.fechaCobro || k.fecha, k.valor, `Comisión · ${k.descripcion || 'comisión'}`, k.nota, 'comisiones', k.id, k.createdAt, false, k.negocioId || 'neg-comisiones');
-  }
-  for (const d of vivos(datos.deudas)) {
-    if (d.recibido > 0) poner(d.cuentaId, d.fechaInicio, d.recibido, `Préstamo de ${d.acreedor}`, d.notas, 'deudas', d.id, d.createdAt, false, d.negocioId);
-  }
-  for (const g of vivos(datos.pagosDeuda)) {
-    const d = por(datos.deudas, g.deudaId);
-    poner(g.cuentaId, g.fecha, -g.valor, `${g.tipo === 'abono' ? 'Abono' : 'Pago'} a ${d ? d.acreedor : 'deuda'}`, g.nota, 'pagosDeuda', g.id, g.createdAt, false, d && d.negocioId);
-  }
-  for (const g of vivos(datos.pagosTarjeta)) {
-    const t = por(datos.tarjetas, g.tarjetaId);
-    poner(g.cuentaId, g.fecha, -g.valor, `Pago tarjeta ${t ? t.nombre : ''}`.trim(), g.nota, 'pagosTarjeta', g.id, g.createdAt);
-  }
-  // Avance en efectivo: plata prestada por la tarjeta que entra a una cuenta (como «te prestaron», no es ingreso).
-  for (const k of vivos(datos.comprasTarjeta)) {
-    if (!k.avance) continue;
-    const t = por(datos.tarjetas, k.tarjetaId);
-    poner(k.cuentaId, k.fecha, k.valor, `Avance de ${t ? t.nombre : 'tarjeta'}`, k.descripcion || k.nota, 'comprasTarjeta', k.id, k.createdAt, false, k.negocioId);
-  }
-  for (const g of vivos(datos.pagosEquipo)) {
-    const p = (datos.equipo || []).find((x) => x.id === g.equipoId); // aunque se haya borrado, el pago conserva su nombre
-    poner(g.cuentaId, g.fecha, -g.valor, `Pago a ${p ? p.nombre : g.nombre || 'tu equipo'}`, g.nota, 'pagosEquipo', g.id, g.createdAt, false, g.negocioId);
   }
   return out;
 }
@@ -92,30 +73,22 @@ export function saldoInicialReal(datos, cuenta) {
 
 export function saldoCuenta(datos, cuentaId) {
   const cuenta = por(datos.cuentas, cuentaId);
-  let s = cuenta ? saldoInicialReal(datos, cuenta) : 0;
-  for (const e of entradas(datos)) if (e.cuentaId === cuentaId) s += e.valor;
-  return s;
+  return (cuenta ? saldoInicialReal(datos, cuenta) : 0) + (movido(datos).get(cuentaId) || 0);
 }
+
+const movido = (datos) => unaVez(datos, 'movido', () => {
+  const m = new Map();
+  for (const e of entradas(datos)) m.set(e.cuentaId, (m.get(e.cuentaId) || 0) + e.valor);
+  return m;
+});
 
 export function saldosCuentas(datos) {
-  const todas = entradas(datos);
-  return vivos(datos.cuentas).map((cuenta) => ({
-    cuenta,
-    saldo: saldoInicialReal(datos, cuenta) + todas.reduce((s, e) => (e.cuentaId === cuenta.id ? s + e.valor : s), 0),
-  }));
-}
-
-// La cuenta propuesta si alcanza para `valor`; si no, la que más tenga entre las que alcanzan (sin inversiones); si ninguna, la misma.
-export function cuentaQueAlcance(datos, id, valor) {
-  if (!id || !(valor > 0) || por(datos.cuentas, id)?.saldoPorPoner) return id; // sin saldo puesto no se sabe si alcanza
-  const saldos = Object.fromEntries(saldosCuentas(datos).map((x) => [x.cuenta.id, x.saldo]));
-  if (saldos[id] >= valor) return id;
-  return opcionesPago({ cuentas: datos.cuentas, saldos, valor, cuentaId: id })[0]?.id || id;
+  return vivos(datos.cuentas).map((cuenta) => ({ cuenta, saldo: saldoInicialReal(datos, cuenta) + (movido(datos).get(cuenta.id) || 0) }));
 }
 
 export function movimientosDeCuenta(datos, cuentaId) {
   const out = entradas(datos).filter((e) => e.cuentaId === cuentaId);
-  out.sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : String(b.c).localeCompare(String(a.c))));
+  out.sort((a, b) => compararFechas(b.fecha, a.fecha) || compararFechas(String(b.c), String(a.c)));
   const res = out.map(({ fecha, valor, titulo, detalle, ref }) => ({ fecha, valor, titulo, detalle, ref }));
   const cuenta = por(datos.cuentas, cuentaId);
   const inicial = cuenta?.saldoInicial || 0; // el que la persona escribió
@@ -127,17 +100,9 @@ export function movimientosDeCuenta(datos, cuentaId) {
   return res;
 }
 
-// Entradas y salidas reales de plata entre dos fechas (sin pasar plata entre cuentas propias ni saldos iniciales).
-export function flujosCaja(datos, desde, hasta) {
-  return entradas(datos)
-    .filter((e) => !e.transferencia && e.fecha >= desde && e.fecha <= hasta)
-    .sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : String(a.c).localeCompare(String(b.c))))
-    .map(({ fecha, valor, cuentaId, titulo, detalle, ref, negocioId }) => ({ fecha, valor, cuentaId, titulo, detalle, ref, negocioId }));
-}
-
 /** Lo entregado (en toda la cadena de renovaciones) que no ha vuelto, perdonado incluido: la pérdida si el préstamo ya se cerró.
  * Los intereses que faltan no cuentan; los ya cobrados tampoco la bajan, porque ya se sumaron como ganancia. */
-export function sinRecuperar(p, datos, hoy) {
+function sinRecuperar(p, datos, hoy) {
   if (p.porCompletar && !(p.entregado > 0)) return 0; // no se sabe cuánto se entregó
   const { capital, pagos, partes } = repartoGanancia(p, datos);
   const cobrado = pagos.filter((g) => g.tipo === 'pago').reduce((s, g) => s + g.valor, 0);
@@ -211,51 +176,4 @@ export function capitalTotal(datos, hoy) {
     inversiones: detalle.filter((c) => c.tipo === 'inversion').reduce((s, c) => s + c.saldo, 0),
     cartera: { total: cartera.total, mora: cartera.mora, intereses: cartera.intereses, sinIntereses: cartera.total - cartera.intereses }, // sinIntereses: lo ya prestado, sin la ganancia por cobrar
   };
-}
-
-// Patrimonio neto = lo que tienes (cuentas + lo que te deben + inventario…) − lo que debes.
-// `aportes` viene de registro.aportesPatrimonio (todos los módulos, estén activos o no).
-export function patrimonioNeto(datos, hoy, aportes = { tienes: [], debes: [] }) {
-  const detalle = saldosCuentas(datos).map(({ cuenta, saldo }) => ({ id: cuenta.id, nombre: cuenta.nombre, tipo: cuenta.tipo, saldo }));
-  const totalCuentas = detalle.reduce((s, c) => s + c.saldo, 0);
-  const sinCeros = (l) => (l || []).filter((x) => x && x.valor !== 0);
-  const tienes = [{ id: 'cuentas', emoji: '👛', texto: 'Plata en tus cuentas', valor: totalCuentas, ayuda: 'cuentas', detalle }, ...sinCeros(aportes.tienes)];
-  const debes = sinCeros(aportes.debes);
-  const sumar = (l) => l.reduce((s, x) => s + x.valor, 0);
-  const t = sumar(tienes), d = sumar(debes);
-  return { neto: t - d, tienes: { total: t, lineas: tienes }, debes: { total: d, lineas: debes } };
-}
-
-// Ganancia cobrada de préstamos (intereses y mora). `mora` dice cuánto de `valor` fue recargo.
-export function interesesCobrados(datos, desde, hasta) {
-  const clientes = vivos(datos.clientes);
-  const enRango = (g) => g.tipo === 'pago' && g.fecha >= desde && g.fecha <= hasta;
-  const conPago = new Set(vivos(datos.pagos).filter(enRango).map((g) => g.prestamoId));
-  const out = [];
-  for (const p of vivos(datos.prestamos)) {
-    if (!conPago.has(p.id) || (p.porCompletar && !(p.entregado > 0))) continue; // sin lo entregado no se sabe cuánto ganó
-    const cli = clientes.find((c) => c.id === p.clienteId);
-    for (const { pago: g, valor, mora } of repartoGanancia(p, datos).partes) {
-      if (!enRango(g) || valor <= 0) continue;
-      out.push({
-        fecha: g.fecha, tipo: 'ingreso', valor, ...(mora > 0 ? { mora } : {}), categoriaId: 'cat-intereses', negocioId: p.negocioId || 'neg-prestamos',
-        origen: 'pagos', ref: { col: 'pagos', id: g.id }, texto: `Intereses de ${cli ? cli.nombre : 'un cliente'}`,
-      });
-    }
-  }
-  return out;
-}
-
-export function transaccionesMovimientos(datos, desde, hasta) {
-  const cats = vivos(datos.categorias);
-  const out = [];
-  for (const m of vivos(datos.movimientos)) {
-    if ((m.tipo !== 'gasto' && m.tipo !== 'ingreso') || m.fecha < desde || m.fecha > hasta || !(m.valor > 0)) continue;
-    const cat = cats.find((c) => c.id === m.categoriaId);
-    out.push({
-      fecha: m.fecha, tipo: m.tipo, valor: m.valor, categoriaId: m.categoriaId || null, negocioId: m.negocioId || 'neg-personal',
-      origen: 'movimientos', ref: { col: 'movimientos', id: m.id }, texto: m.nota || (cat ? cat.nombre : m.tipo === 'gasto' ? 'Gasto' : 'Ingreso'),
-    });
-  }
-  return out;
 }

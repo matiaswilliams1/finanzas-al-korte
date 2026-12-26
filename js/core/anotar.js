@@ -1,5 +1,4 @@
 // Hoja «Anotar»: lo que se recuerda de los últimos registros. Módulo puro.
-import { sumarDias } from './fechas.js';
 
 const vivos = (movs) => (movs || []).filter((m) => m && !m.deleted);
 
@@ -9,24 +8,6 @@ export function ultimosUsados(movimientos, tipo) {
     .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
   if (!m) return null;
   return { cuentaId: m.cuentaId || null, negocioId: m.negocioId || null, categoriaId: m.categoriaId || null, cuentaDestinoId: m.cuentaDestinoId || null };
-}
-
-// Gastos/ingresos que la persona repite (misma categoría, valor y cuenta) en los últimos `dias`.
-export function atajosFrecuentes(movimientos, { hoy, dias = 60, max = 6 } = {}) {
-  const desde = sumarDias(hoy, -dias);
-  const grupos = new Map();
-  for (const m of vivos(movimientos)) {
-    if ((m.tipo !== 'gasto' && m.tipo !== 'ingreso') || m.recurrenteId || !(m.fecha >= desde) || !(m.valor > 0)) continue;
-    const k = [m.tipo, m.categoriaId, m.valor, m.cuentaId].join('|');
-    const g = grupos.get(k) || { tipo: m.tipo, categoriaId: m.categoriaId || null, valor: m.valor, cuentaId: m.cuentaId, negocioId: m.negocioId || null, veces: 0, ultimo: '' };
-    g.veces++;
-    if (String(m.createdAt || m.fecha) >= g.ultimo) { g.ultimo = String(m.createdAt || m.fecha); g.negocioId = m.negocioId || g.negocioId; }
-    grupos.set(k, g);
-  }
-  return [...grupos.values()].filter((g) => g.veces >= 2)
-    .sort((a, b) => b.veces - a.veces || b.ultimo.localeCompare(a.ultimo))
-    .slice(0, max)
-    .map(({ ultimo, ...g }) => g);
 }
 
 // Efecto en cada cuenta de pasar de `anterior` (guardado o null) a `nuevo`.
@@ -48,28 +29,8 @@ export function cambiosDeSaldo(anterior, nuevo) {
   return out;
 }
 
-// Último gasto o ingreso vivo (por createdAt); ignora transferencias y borrados.
-export function ultimoMovimiento(movs) {
-  return vivos(movs).filter((m) => (m.tipo === 'gasto' || m.tipo === 'ingreso') && !m.recurrenteId)
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] || null;
-}
-
-// Copia con los ids de idsPrimero al inicio (en ese orden) y el resto en su orden.
-export function ordenarCategorias(categorias, idsPrimero = []) {
-  const lista = categorias || [];
-  const primeros = (idsPrimero || []).map((id) => lista.find((c) => c.id === id)).filter(Boolean);
-  return [...new Set(primeros)].concat(lista.filter((c) => !primeros.includes(c)));
-}
-
 // Saldo inicial que hace que la cuenta tenga HOY `tieneHoy`: se le quita lo ya movido (saldoAhora − inicial).
 export const saldoInicialPara = (tieneHoy, saldoAhora, inicial) => tieneHoy - (saldoAhora - (inicial || 0));
-
-// «= $1.000.000» mientras se escribe; vacío si no hay valor válido.
-export function textoEco(valor) {
-  const n = Number(valor);
-  if (!Number.isFinite(n) || n <= 0) return '';
-  return '= $' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-}
 
 // Otras cuentas vivas que alcanzan para `valor`, de mayor a menor saldo.
 // `excluir`: más cuentas que no se ofrecen (ej. el destino de una transferencia).
@@ -97,48 +58,17 @@ export function cuentaReciente(datos, sentido, { sinRespaldo = false } = {}) {
   const sumar = (lista, ok) => { for (const x of vivos(lista)) if (x.cuentaId && ok(x)) candidatos.push(x); };
   if (sale) {
     sumar(d.movimientos, (m) => m.tipo === 'gasto');
-    sumar(d.pagosDeuda, () => true);
-    sumar(d.pagosTarjeta, () => true);
     sumar(d.movInventario, (m) => m.tipo === 'compra');
   } else {
     sumar(d.movimientos, (m) => m.tipo === 'ingreso');
     sumar(d.pagos, (p) => p.tipo === 'pago');
-    sumar(d.serviciosPrestados, (s) => s.estado === 'cobrado');
     sumar(d.movInventario, (m) => m.tipo === 'venta');
-    sumar(d.comisiones, (c) => c.estado === 'cobrada');
   }
   candidatos.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const hallada = candidatos.find((x) => vivas.some((c) => c.id === x.cuentaId));
   if (hallada) return hallada.cuentaId;
   if (sinRespaldo) return '';
   return (vivas.find((c) => c.tipo === 'efectivo') || vivas[0])?.id || '';
-}
-
-// V3: último negocio usado; sin historial, el único negocio de trabajo si el oficio vende, da servicios o cobra comisiones.
-export function negocioPorDefecto({ ultimoNegocioId, negocios, explicitos }) {
-  const lista = (negocios || []).filter((n) => n && !n.deleted);
-  if (ultimoNegocioId && lista.some((n) => n.id === ultimoNegocioId)) return ultimoNegocioId;
-  const ex = explicitos instanceof Set ? explicitos : new Set(explicitos || []);
-  if (ex.has('compraventa') || ex.has('servicios') || ex.has('comisiones')) {
-    const trabajo = lista.filter((n) => n.id !== 'neg-personal' && (n.id !== 'neg-prestamos' || ex.has('prestamos')));
-    if (trabajo.length === 1) return trabajo[0].id;
-  }
-  return 'neg-personal';
-}
-
-const CATS_DE_TRABAJO = ['cat-gasolina', 'cat-transporte', 'cat-celular', 'cat-papeleria', 'cat-lavado', 'cat-peajes', 'cat-mantenimiento', 'cat-soat', 'cat-carreras'];
-
-// W3: negocio de un registro. Gasto con categoría: el último negocio usado con esa categoría; si no hay,
-// quien tiene UN solo negocio además de Personal lo recibe en gastos de trabajo; si no, Personal. Lo demás: V3.
-export function negocioDeCategoria({ movimientos, negocios, categoriaId, tipo, ultimoNegocioId, explicitos }) {
-  if (tipo !== 'gasto' || !categoriaId) return negocioPorDefecto({ ultimoNegocioId, negocios, explicitos });
-  if (categoriaId === 'cat-otros-gasto') return 'neg-personal'; // X31: «Otros» es de todo; no hereda el negocio del anterior
-  const lista = (negocios || []).filter((n) => n && !n.deleted);
-  const m = vivos(movimientos).filter((x) => x.tipo === 'gasto' && x.categoriaId === categoriaId && !x.recurrenteId && lista.some((n) => n.id === x.negocioId))
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
-  if (m) return m.negocioId;
-  const otros = lista.filter((n) => n.id !== 'neg-personal');
-  return otros.length === 1 && CATS_DE_TRABAJO.includes(categoriaId) ? otros[0].id : 'neg-personal';
 }
 
 // V17: la última categoría usada; si no, en ingresos la primera del oficio; si no «Otros».
@@ -151,11 +81,6 @@ export function categoriaPorDefecto({ ultimaCategoriaId, categorias, tipo, delOf
   if (o) return o;
   const otros = tipo === 'gasto' ? 'cat-otros-gasto' : 'cat-otros-ingreso';
   return (cats.find((c) => c.id === otros) || cats[0])?.id || null;
-}
-
-// R6 #23: ids de categorías que usan los gastos/ingresos fijos vivos de ese tipo.
-export function categoriasDeFijos(recurrentes, tipo) {
-  return [...new Set((recurrentes || []).filter((r) => r && !r.deleted && r.tipo === tipo && r.categoriaId).map((r) => r.categoriaId))];
 }
 
 // Adivina la categoría por lo que la persona escribe en «¿En qué?». Solo propone ids que existan y estén vivos.
@@ -216,39 +141,4 @@ export function categoriaEscrita(texto, categorias, porDefecto, tipo = 'gasto') 
   if (sinTildes(texto).trim().length < 3) return porDefecto;
   const otros = tipo === 'gasto' && (categorias || []).some((c) => c && !c.deleted && c.id === 'cat-otros-gasto') ? 'cat-otros-gasto' : porDefecto;
   return categoriaPorTexto(texto, categorias, tipo) || otros;
-}
-
-const GENERICAS = ['negocio', 'tienda', 'ventas', 'servicios', 'personal', 'comisiones', 'prestamos', 'para', 'casa'];
-// V24: si el texto nombra un negocio (entero o una palabra propia de su nombre), ese es.
-export function negocioPorTexto(texto, negocios) {
-  const t = limpio(texto);
-  const hallado = (negocios || []).find((n) => {
-    if (!n || n.deleted || n.id === 'neg-personal') return false;
-    const nombre = limpio(n.nombre);
-    return (nombre.trim().length >= 3 && !GENERICAS.includes(nombre.trim()) && t.includes(nombre))
-      || nombre.trim().split(' ').some((p) => p.length >= 4 && !GENERICAS.includes(p) && t.includes(` ${p} `));
-  });
-  return hallado?.id || null;
-}
-
-// V24: persona del equipo nombrada en el texto (nombre completo o el primero).
-export function personaEnTexto(texto, equipo) {
-  const t = limpio(texto);
-  return (equipo || []).find((p) => {
-    if (!p || p.deleted || p.archivado) return false;
-    const nombre = limpio(p.nombre).trim();
-    const primero = nombre.split(' ')[0];
-    return primero.length >= 3 && (t.includes(` ${nombre} `) || t.includes(` ${primero} `));
-  }) || null;
-}
-
-// V24, venta y servicio rápidos: cuántas van hoy y por cuánto. Una venta de varios productos cuenta una vez; un fiado sin productos también es venta.
-export function hechoHoy(datos, hoy, modo = 'venta') {
-  const de = (l, ok) => vivos(l).filter((x) => x.fecha === hoy && ok(x));
-  const filas = modo === 'servicio'
-    ? de(datos.serviciosPrestados, () => true).map((s) => [s.id, s.valor])
-    : [...de(datos.movInventario, (m) => m.tipo === 'venta').map((m) => [m.grupoVenta || m.id, m.valor]),
-      ...de(datos.movimientos, (m) => m.tipo === 'ingreso' && m.categoriaId === 'cat-ventas').map((m) => [m.id, m.valor]),
-      ...vivos(datos.prestamos).filter((p) => p.fiado === true && !p.ventaId && p.fechaInicio === hoy).map((p) => [p.id, p.totalDevolver])];
-  return { veces: new Set(filas.map(([id]) => id)).size, total: filas.reduce((s, [, v]) => s + (v || 0), 0) };
 }

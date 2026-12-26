@@ -1,7 +1,7 @@
-// Todo lo que debe un cliente: préstamos, ventas a crédito y servicios por cobrar. Puro, sin pantalla.
+// Todo lo que debe un cliente: préstamos y ventas a crédito. Puro, sin pantalla.
 import { estadoPrestamo, pagoSugerido, cuotasQueDebe } from './prestamos.js';
 import { formatoPesos } from './dinero.js';
-import { formatoCorto, diasEntre } from './fechas.js';
+import { formatoCorto, formatoFecha, diasEntre } from './fechas.js';
 import { normalizarNombre } from './nota.js';
 import { promesaVigente } from './promesa.js';
 
@@ -22,10 +22,6 @@ export function nombreSaludo(nombre, trato = '') {
 }
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
-/** V11: un ingreso fijo no se cuenta si el mismo cliente ya tiene un servicio mensual activo con el mismo valor (±10 %) o nombre. */
-const duplicaServicio = (r, lista) => r.tipo === 'ingreso' && lista.some((x) => x !== r && x.tipo === 'servicio' && x.activo !== false && !x.deleted
-  && (r.clienteId ? x.clienteId === r.clienteId && (normalizarNombre(x.nombre) === normalizarNombre(r.nombre) || Math.abs(x.valor - r.valor) <= 0.1 * Math.max(x.valor, r.valor)) // mismo cliente y mismo valor (±10 %) o nombre
-    : !x.clienteId && normalizarNombre(x.nombre) === normalizarNombre(r.nombre)));
 const suma = (l, k) => l.reduce((s, x) => s + x[k], 0);
 
 /** «Fiado», «Arroz», «Arroz y Gaseosa», «Arroz, Gaseosa y 2 más»... según lo que se llevó. */
@@ -40,7 +36,7 @@ function textoVenta(p, movs, productos) {
   return `${nombres[0]}, ${nombres[1]} y ${nombres.length - 2} más`;
 }
 
-/** { prestamos, ventas, servicios, totalPrestamos, totalVentas, totalServicios, total } */
+/** { prestamos, ventas, total } */
 export function loQueDebe(datos, clienteId, hoy) {
   const prestamos = []; const ventas = [];
   const movs = vivos(datos.movInventario); const productos = vivos(datos.productos);
@@ -52,15 +48,7 @@ export function loQueDebe(datos, clienteId, hoy) {
       ventas.push({ id: p.id, saldo: est.saldo, texto: textoVenta(p, movs, productos) });
     } else prestamos.push({ id: p.id, saldo: est.saldo, aCobrarHoy: est.aCobrarHoy });
   }
-  const servicios = vivos(datos.serviciosPrestados)
-    .filter((s) => s.clienteId === clienteId && s.estado === 'por-cobrar' && s.valor > 0)
-    .map((s) => ({ id: s.id, valor: s.valor, descripcion: s.descripcion || 'Servicio', fechaVence: s.fechaVence || null }));
-  // Cobros fijos de ingreso ya vencidos o de hoy: los mismos que cuenta quienMeDebe, para que ambas cifras cuadren.
-  const fijos = vivos(datos.recurrentes)
-    .filter((r) => r.clienteId === clienteId && !duplicaServicio(r, vivos(datos.recurrentes)) && (r.tipo === 'ingreso' || r.tipo === 'servicio') && r.activo !== false && r.valor > 0 && r.proximaFecha && r.proximaFecha <= hoy)
-    .map((r) => ({ id: r.id, valor: r.valor, nombre: r.nombre || 'Cobro fijo' }));
-  const totalPrestamos = suma(prestamos, 'saldo'); const totalVentas = suma(ventas, 'saldo'); const totalServicios = suma(servicios, 'valor'); const totalFijos = suma(fijos, 'valor');
-  return { prestamos, ventas, servicios, fijos, totalPrestamos, totalVentas, totalServicios, totalFijos, total: totalPrestamos + totalVentas + totalServicios + totalFijos };
+  return { prestamos, ventas, total: suma(prestamos, 'saldo') + suma(ventas, 'saldo') };
 }
 
 /** '3005550142' -> '300 555 0142'; '+573005550142' -> '+57 300 555 0142'; otros formatos, sin cambio. */
@@ -100,24 +88,14 @@ export function enlaceWhatsAppLibre(telefono, texto) {
 /** Abre la dirección en el mapa del celular. */
 export const enlaceMapa = (direccion) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(direccion)}`;
 
-/** Datos de contacto de una fila de cobro: siempre trae WhatsApp (libre si no hay número válido); tel solo si lo hay. */
-export function contactoCobro(telefono, texto, clienteId = null) {
-  const tel = String(telefono || '').trim();
-  const wa = enlaceWhatsApp(tel, texto);
-  return { ...(tel ? { tel } : {}), wa: wa || enlaceWhatsAppLibre('', texto), ...(wa ? {} : { waLibre: true }), ...(clienteId ? { clienteId } : {}) };
-}
-
-/** Inicio muestra el botón «Vender» solo a quien vende productos (módulo compraventa activo). */
-export const mostrarVender = (modulos, productos) => !!modulos?.has?.('compraventa') && (productos || []).some((p) => p && !p.deleted && !p.archivado);
-
 const conRecargo = (recargo) => (recargo > 0 ? `, incluido el recargo de ${formatoPesos(recargo)}` : '');
 
 // Con trato (Don/Doña) se habla de usted; sin trato, de tú. `cuota` = todo lo que toca pagar ahora, con recargo.
 export function textoRecordatorio({ nombre, trato = '', cuota, saldo, fecha, hoy: hoyF, cuotas = 1, recargo = 0 }) {
   const u = !!trato, atrasado = !!fecha && !!hoyF && fecha < hoyF;
-  const cuando = !fecha || !hoyF || fecha === hoyF ? ' de hoy' : atrasado ? `, atrasado desde el ${formatoCorto(fecha)}` : ` que vence el ${formatoCorto(fecha)}`;
+  const cuando = !fecha || !hoyF || fecha === hoyF ? ' de hoy' : atrasado ? `, atrasado desde el ${formatoFecha(fecha, hoyF)}` : ` que vence el ${formatoCorto(fecha)}`;
   const que = recargo > 0 && recargo >= cuota ? `${u ? 'su' : 'tu'} recargo pendiente de ${formatoPesos(recargo)}`
-    : cuotas > 1 ? `que ${u ? 'debe' : 'debes'} ${cuotas} cuotas por ${formatoPesos(cuota)}${conRecargo(recargo)}${atrasado ? `. La más atrasada es del ${formatoCorto(fecha)}` : ''}`
+    : cuotas > 1 ? `que ${u ? 'debe' : 'debes'} ${cuotas} cuotas por ${formatoPesos(cuota)}${conRecargo(recargo)}${atrasado ? `. La más atrasada es del ${formatoFecha(fecha, hoyF)}` : ''}`
       : `${u ? 'su' : 'tu'} pago de ${formatoPesos(cuota)}${cuando}${conRecargo(recargo)}`;
   return `Hola ${nombreSaludo(nombre, trato)}, ${u ? 'le' : 'te'} recuerdo ${que}. Saldo pendiente: ${formatoPesos(saldo)}. ¡Gracias!`;
 }
@@ -160,7 +138,7 @@ function proximoTexto(est, u) {
 }
 
 /** Fecha de la cuota que se cobra: la más vieja sin pagar, o la próxima. */
-export function fechaDeCobro(est, hoyF) {
+function fechaDeCobro(est, hoyF) {
   return est.cuotas.find((q) => q.estado === 'vencida' || q.estado === 'hoy')?.fecha || est.proximaCuota?.fecha || hoyF;
 }
 
@@ -216,21 +194,9 @@ export function unirRuta(anterior, visibles) {
   return [...new Set([...out, ...cola].filter(Boolean))];
 }
 
-/** Cobros pendientes de un cliente que no son préstamos: servicios por cobrar y servicios mensuales. */
-export function cobrosDelCliente(datos, clienteId) {
-  const servicios = vivos(datos.serviciosPrestados)
-    .filter((s) => s.clienteId === clienteId && s.estado === 'por-cobrar' && s.valor > 0)
-    .map((s) => ({ id: s.id, valor: s.valor, descripcion: s.descripcion || 'Servicio' }));
-  const recurrentes = vivos(datos.recurrentes)
-    .filter((r) => (r.tipo === 'servicio' || r.tipo === 'ingreso') && r.clienteId === clienteId && r.valor > 0 && r.activo !== false)
-    .map((r) => ({ id: r.id, nombre: r.nombre || 'Servicio mensual', valor: r.valor }));
-  return { servicios, recurrentes, total: suma(servicios, 'valor') + suma(recurrentes, 'valor') };
-}
-
 // ---------- Cobranza: quién me debe, historial y estado de cuenta ----------
 
 const plural = (n) => (n === 1 ? '' : 's');
-const hace = (n) => `hace ${n} día${plural(n)}`;
 
 /** Quién me debe: una fila por persona con todo lo suyo, la más atrasada primero. */
 export function quienMeDebe(datos, hoy) {
@@ -263,36 +229,6 @@ export function quienMeDebe(datos, hoy) {
       pagos: abierto ? 1 : est.cuotas.filter((c) => c.faltante > 0).length,
       proximo: abierto ? est.saldo : est.proximaCuota?.faltante,
       promesa: promesaVigente(p, datos.pagos, hoy),
-    });
-  }
-  // Cobros fijos de ingreso (honorarios, arriendos) que ya tocaba recibir y no se han marcado.
-  const todosFijos = vivos(datos.recurrentes);
-  for (const r of todosFijos) {
-    if ((r.tipo !== 'ingreso' && r.tipo !== 'servicio') || r.activo === false || !(r.valor > 0) || !r.proximaFecha || r.proximaFecha > hoy || duplicaServicio(r, todosFijos)) continue;
-    const nombre = r.nombre || 'Cobro fijo';
-    const dias = Math.max(0, diasEntre(r.proximaFecha, hoy));
-    (r.clienteId ? doCliente(r.clienteId) : persona(`fijo:${normalizarNombre(nombre)}`, null, nombre, null)).items.push({
-      tipo: 'fijo', id: r.id, texto: nombre, saldo: r.valor, fecha: r.proximaFecha, diasAtraso: dias,
-      vencido: r.proximaFecha < hoy ? r.valor : 0, ruta: r.clienteId ? `cliente?id=${r.clienteId}` : 'agenda',
-    });
-  }
-  for (const s of vivos(datos.serviciosPrestados)) {
-    if (s.estado !== 'por-cobrar' || !(s.valor > 0)) continue;
-    const fecha = s.fechaVence || s.fecha;
-    // Sin fecha de cobro no hay atraso: el servicio solo está «por cobrar».
-    const dias = s.fechaVence ? Math.max(0, diasEntre(s.fechaVence, hoy)) : 0;
-    doCliente(s.clienteId).items.push({
-      tipo: 'servicio', id: s.id, descripcion: s.descripcion || '', texto: `Servicio ${s.descripcion || ''}`.trim(), saldo: s.valor, fecha,
-      diasAtraso: dias, vencido: dias > 0 ? s.valor : 0, ruta: s.clienteId ? `cliente?id=${s.clienteId}` : 'servicios',
-    });
-  }
-  for (const c of vivos(datos.comisiones)) {
-    if (c.estado !== 'por-cobrar' || !(c.valor > 0)) continue;
-    const nombre = String(c.deQuien || '').trim() || 'Comisión';
-    const dias = c.fechaVence ? Math.max(0, diasEntre(c.fechaVence, hoy)) : 0;
-    persona(`com:${normalizarNombre(nombre)}`, null, nombre, null).items.push({
-      tipo: 'comision', id: c.id, texto: `Comisión ${c.descripcion || ''}`.trim(), saldo: c.valor, fecha: c.fechaVence || c.fecha,
-      diasAtraso: dias, vencido: dias > 0 ? c.valor : 0, ruta: 'comisiones',
     });
   }
   const lista = [...personas.values()].filter((x) => x.items.length);
@@ -328,20 +264,6 @@ export function resumenDebe(datos, clienteId, hoyF) {
   return { cuotas, valor, recargo, proximo };
 }
 
-/** Línea de «al día» de una persona sin atraso. Nunca «próximo cobro» con la fecha en que se fió. */
-export function lineaAlDia(persona, hoyF) {
-  if (persona.items.some((i) => i.noPagoHoy)) return 'No pagó hoy';
-  const prox = persona.items.map((i) => i.fecha).filter((f) => f && f >= hoyF).sort()[0] || null;
-  if (prox === hoyF) return 'Al día · vence hoy';
-  if (prox) {
-    const monto = suma(persona.items.filter((i) => i.fecha === prox).map((i) => ({ v: i.proximo ?? i.saldo })), 'v');
-    const pagos = persona.items.filter((i) => i.fecha && i.fecha >= prox).reduce((n, i) => n + (i.pagos || 1), 0);
-    if (pagos > 1 && monto < persona.total) return `Próximo: ${formatoPesos(monto)} el ${formatoCorto(prox)} · ${pagos} pagos`;
-    return `Al día · próximo cobro ${formatoCorto(prox)}`;
-  }
-  return persona.items.some((i) => i.tipo === 'fiado' && !i.fecha) ? 'Fiado · sin fecha de pago' : 'Al día';
-}
-
 /** Texto de WhatsApp para cobrar lo más urgente de una persona de quienMeDebe. */
 export function textoCobroPersona(persona, hoyF) {
   const it = persona.items[0];
@@ -354,15 +276,7 @@ export function textoCobroPersona(persona, hoyF) {
       : prox && !persona.items.some((i) => i.diasAtraso > 0) ? ` (próximo pago ${prox === hoyF ? 'hoy' : `el ${formatoCorto(prox)}`})` : '';
     return `Hola ${saludo}, ${u ? 'le recuerdo que su' : 'te recuerdo que tu'} saldo total es ${formatoPesos(total)}${masAtrasado}. ¡Gracias!`;
   }
-  if (it.tipo === 'servicio' || it.tipo === 'comision' || it.tipo === 'fijo') {
-    return textoCobroServicio({ nombre: persona.nombre, trato: tr, descripcion: it.texto.replace(/^Servicio\s*/, '') || 'el servicio', valor: it.saldo, fecha: it.fecha, hoy: hoyF });
-  }
   return it.aviso;
-}
-
-export function textoCobroServicio({ nombre, trato = '', descripcion, valor, fecha, hoy: hoyF }) {
-  const cuando = !fecha || !hoyF ? '' : fecha < hoyF ? `, que venció el ${formatoCorto(fecha)}` : `, que vence el ${formatoCorto(fecha)}`;
-  return `Hola ${nombreSaludo(nombre, trato)}, ${trato ? 'le recuerdo' : 'te recuerdo'} el pago de ${descripcion} por ${formatoPesos(valor)}${cuando}. ¡Gracias!`;
 }
 
 /** Todo lo que pasó con un cliente, de lo más nuevo a lo más viejo. `palabra` = cómo se llama aquí vender a crédito. */
@@ -383,23 +297,7 @@ export function historialCliente(datos, clienteId, { palabra = 'venta a crédito
     if (!p || g.tipo !== 'pago') continue;
     out.push({ fecha: g.fecha, tipo: 'abono', valor: g.valor, texto: p.fiado ? 'Abono a la cuenta' : p.origen === 'venta' ? `Abono a ${palabra}` : 'Abono a préstamo' });
   }
-  for (const s of vivos(datos.serviciosPrestados)) {
-    if (s.clienteId !== clienteId) continue;
-    if (!s.abonoDe) out.push({ fecha: s.fecha, tipo: 'servicio', valor: s.valorOriginal ?? s.valor, texto: `Servicio: ${s.descripcion || 'Servicio'}` });
-    // V37: lo que entra de un servicio se llama siempre «Abono».
-    if (s.estado === 'cobrado' && s.fechaCobro) out.push({ fecha: s.fechaCobro, tipo: 'cobro', valor: s.valor, texto: `Abono: ${s.descripcion || 'Servicio'}` });
-  }
   return out.filter((x) => x.fecha).sort((a, b) => b.fecha.localeCompare(a.fecha));
-}
-
-/** Lo facturado y lo cobrado a un cliente en el año de hoy. */
-export function resumenAnualCliente(datos, clienteId, hoyF) {
-  const anio = String(hoyF).slice(0, 4);
-  const h = historialCliente(datos, clienteId).filter((x) => x.fecha.startsWith(anio));
-  const dePrestamos = vivos(datos.prestamos).filter((p) => p.clienteId === clienteId && String(p.fechaInicio || '').startsWith(anio));
-  const facturado = suma(h.filter((x) => x.tipo === 'servicio'), 'valor') + suma(dePrestamos, 'totalDevolver') - suma(dePrestamos, 'arrastre'); // el arrastre ya se contó en el préstamo viejo
-  const soloPrestamos = dePrestamos.length > 0 && dePrestamos.every((p) => !p.fiado && p.origen !== 'venta') && !h.some((x) => x.tipo === 'servicio' || x.tipo === 'venta');
-  return { facturado, soloPrestamos, prestado: suma(dePrestamos, 'entregado'), cobrado: suma(h.filter((x) => x.tipo === 'abono' || x.tipo === 'cobro'), 'valor') };
 }
 
 /** Texto para mandar por WhatsApp: lo que debe y lo que ha pagado este año (máx. 5 pagos). Con trato se habla de usted. */
@@ -432,7 +330,7 @@ function lineaEstado(datos, i, hoyF, u) {
   const est = estadoPrestamo(pr, datos.pagos || [], hoyF);
   const n = pr.abierto === true || pr.fiado === true ? 0 : cuotasQueDebe(est);
   const cuotas = n > 0 ? ` ${u ? 'Debe' : 'Debes'} ${n} cuota${plural(n)} (${formatoPesos(est.aCobrarHoy)}${conRecargo(est.moraPendiente)}).` : '';
-  const que = pr.importado ? 'Deuda anterior' : `${i.texto} del ${formatoCorto(pr.fechaInicio)}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
+  const que = pr.importado ? 'Deuda anterior' : `${i.texto} del ${formatoFecha(pr.fechaInicio, hoyF)}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
   const cambios = `${est.moraCausada > 0 ? `recargo por atraso ${formatoPesos(est.moraCausada)}, ` : ''}${est.descontado > 0 ? `descuento ${formatoPesos(est.descontado)}, ` : ''}`; // sin esto, lo que resta no se entendería
   return `• ${que}: ${pr.importado && !abonado ? '' : `${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, `}${cambios}restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
 }

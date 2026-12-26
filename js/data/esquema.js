@@ -12,7 +12,7 @@ export const COLECCIONES = [
   'equipo', 'pagosEquipo', 'cierres',
 ];
 export const FECHA_FABRICA = '2000-01-01T00:00:00.000Z';
-export const MODULOS_ACTIVABLES = ['prestamos', 'compraventa', 'servicios', 'comisiones', 'deudas', 'tarjetas', 'metas'];
+const MODULOS_ACTIVABLES = ['prestamos', 'compraventa', 'servicios', 'comisiones', 'deudas', 'tarjetas', 'metas'];
 // Negocios que crea la guía con id fijo (así dos aparatos no duplican).
 export const NEGOCIOS_GUIA = {
   prestamos: ['neg-prestamos', 'Préstamos'], compraventa: ['neg-compraventa', 'Compraventa'],
@@ -48,7 +48,7 @@ export function categoriasPorDefecto() {
 }
 
 // Desde la v2 la app arranca sin «de préstamos»: solo Personal. Los documentos viejos conservan neg-prestamos.
-export function negociosPorDefecto() {
+function negociosPorDefecto() {
   return [sembrado({ id: 'neg-personal', nombre: 'Personal' })];
 }
 

@@ -48,5 +48,3 @@ export const EXPLICACIONES = {
   'limpio-hoy': { titulo: 'Hoy te quedó limpio', texto: 'Lo que entró hoy menos lo que gastaste hoy. Lo que apartas para la cuota se muestra aparte.' },
   'intereses-dias': { titulo: 'Intereses de los días', texto: 'Los intereses corren cada día: por eso lo que debes hoy es un poco más que ayer.' },
 };
-
-export const CLAVES_AYUDA = Object.keys(EXPLICACIONES);

@@ -42,7 +42,7 @@ registrarPantalla('guia', {
     // Con cuentas ya puestas, o mientras se busca en Google, llenar esto las repetiría.
     if (store.datos().cuentas.some((c) => !c.archivada) || !sync.yaBusco()) { queueMicrotask(() => ir('inicio', {}, { reemplaza: true })); return; }
     montar(cont, html`<div class="n-guia"><form class="pila pila--grande" novalidate>
-      <div><h1>¿Cuánta plata tienes hoy?</h1><p class="texto-2">Con esto sale tu Capital General.</p></div>
+      <div><h1>¿Cuánta plata tienes hoy?</h1><p class="texto-2">Con esto y lo que te deben sale tu Capital General.</p></div>
       ${campoDinero({ nombre: 'efectivo', etiqueta: 'En efectivo' })}
       <div class="pila">
         <div class="campo"><span class="campo__etiqueta">¿En cuáles bancos tienes plata?</span><div class="bancos" role="group" aria-label="Bancos" data-logos></div></div>

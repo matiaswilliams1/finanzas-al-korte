@@ -8,9 +8,10 @@ export async function abrirOrdenarRuta() {
   let lista = clientesEnRuta(store.datos(), hoy());
   const antes = store.ajustes().rutaOrden || [];
   let cambio = false, quitar = false, movido = null;
+  const lugar = (n, elegido) => html`<option value="${n}"${elegido ? crudo(' selected') : ''}>Lugar ${n + 1}</option>`;
   const filas = (de = 0, a = lista.length) => html`${lista.slice(de, a).map((c, k) => [c, de + k]).map(([c, i]) => html`<div class="rt-puesto${c.id === movido ? ' rt-puesto--movido' : ''}">
     <div class="rt-nombre"><strong>${i + 1}. ${c.nombre}</strong>${c.barrio ? html`<span class="texto-3">${c.barrio}</span>` : ''}</div>
-    <select class="campo__control rt-lugar" data-lugar="${i}" aria-label="Poner a ${c.nombre} en el lugar">${lista.map((_, n) => html`<option value="${n}"${n === i ? crudo(' selected') : ''}>Lugar ${n + 1}</option>`)}</select>
+    <select class="campo__control rt-lugar" data-lugar="${i}" aria-label="Poner a ${c.nombre} en el lugar">${lugar(i, true)}</select>
     <button type="button" class="btn btn--secundario rt-flecha" data-sube="${i}" aria-label="Subir a ${c.nombre}"${i === 0 ? crudo(' disabled') : ''}>↑</button>
     <button type="button" class="btn btn--secundario rt-flecha" data-baja="${i}" aria-label="Bajar a ${c.nombre}"${i === lista.length - 1 ? crudo(' disabled') : ''}>↓</button>
   </div>`)}`;
@@ -48,6 +49,9 @@ export async function abrirOrdenarRuta() {
         else if (sube !== undefined) poner(moverEnRuta(lista, +sube, +sube - 1), +sube, +sube - 1, '[data-sube]');
         else poner(moverEnRuta(lista, +baja, +baja + 1), +baja, +baja + 1, '[data-baja]');
       });
+      // Los demás lugares se ponen al tocar la lista: con 200 personas, todos de una vez eran 40.000 renglones y se demoraba en abrir.
+      const llenar = ({ target: s }) => { if (s.matches?.('[data-lugar]') && s.length === 1) montar(s, html`${lista.map((_, n) => lugar(n, n === +s.dataset.lugar))}`); };
+      for (const e of ['pointerdown', 'focusin']) el.addEventListener(e, llenar);
       delegar(el, 'change', '[data-lugar]', (ev, s) => {
         el.dispatchEvent(new Event('hoja:limpia')); // se guarda al cerrar: la X no tiene que preguntar nada
         poner(moverEnRuta(lista, +s.dataset.lugar, +s.value), +s.dataset.lugar, +s.value, 'select');

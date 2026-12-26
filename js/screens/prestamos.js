@@ -3,7 +3,7 @@ import * as store from '../data/store.js';
 import { html, $, toast, confirmar, boton, cifra, etiqueta, fila } from '../ui/ui.js';
 import { registrarPantalla, salir, ir } from '../ui/router.js';
 import { formatoPesos } from '../core/dinero.js';
-import { formatoCorto, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
+import { formatoFecha, hoy, sumarDias } from '../core/fechas.js';
 import { estadoPrestamo, calcularPorcentaje, puedeMarcarNoPago, tituloCreditoTexto, lineaCuentaAbierta } from '../core/prestamos.js';
 import { tasaReal, tasaVisible } from '../core/tasa.js';
 import { palabrasCredito } from '../core/perfil.js';
@@ -22,7 +22,6 @@ const ESTADOS = {
   perdida: ['Ya no paga', 'alerta'],
 };
 const NOMBRE_FRECUENCIA = { diaria: 'Diario', semanal: 'Semanal', quincenal: 'Quincenal', mensual: 'Mensual' };
-const NOMBRE_FRECUENCIA_PLURAL = { diaria: 'Diarios', semanal: 'Semanales', quincenal: 'Quincenales', mensual: 'Mensuales' };
 
 /** Etiqueta de estado de un préstamo (HtmlSeguro). `corta`: en la lista, donde los días van en el renglón de al lado. */
 export function etiquetaEstado(est, p, { corta = false } = {}) {
@@ -42,7 +41,7 @@ const tituloCredito = (p) => tituloCreditoTexto(p || {}, palabrasCredito(store.d
 const esAbierta = (p) => !!(p?.abierto || p?.fiado);
 registrarPantalla('prestamo', { titulo: ({ id } = {}) => tituloCredito(store.obtener('prestamos', id)), pestaña: 'prestamos', atras: 'inicio', render: renderDetalle });
 
-const textoRenovado = (p) => `Renovado${p.fechaEstado ? ` el ${formatoCorto(p.fechaEstado)}` : ''} · sigue en el préstamo nuevo`;
+const textoRenovado = (p) => `Renovado${p.fechaEstado ? ` el ${formatoFecha(p.fechaEstado)}` : ''} · sigue en el préstamo nuevo`;
 
 // ---------- Detalle ----------
 
@@ -168,7 +167,7 @@ function renderDetalle(cont, { id } = {}) {
           ${est.cuotas.map((q) => html`
             <div class="p-cuota">
               <span class="texto-3">#${q.n}</span>
-              <span>${formatoCorto(q.fecha)}</span>
+              <span>${formatoFecha(q.fecha)}</span>
               <span class="derecha">${formatoPesos(q.monto)}</span>
               <span class="derecha">${q.estado === 'pagada' ? etiqueta('Pagada', 'ok') : p.estado === 'renovado' ? etiqueta('Pasó al nuevo', 'neutro') : etiqueta(ESTADO_CUOTA[q.estado][0] + (q.faltante < q.monto && q.faltante > 0 ? ' · falta ' + formatoPesos(q.faltante) : ''), ESTADO_CUOTA[q.estado][1])}</span>
             </div>`)}

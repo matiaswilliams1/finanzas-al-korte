@@ -2,14 +2,14 @@
 import * as store from '../data/store.js';
 import {
   html, montar, delegar, $, toast, abrirHoja, confirmar, leerFormulario, mostrarErrores,
-  boton, cifra, fila, listaVacia, campoTexto, campoDinero, selector, etiqueta, errorCampo, icono,
+  boton, cifra, fila, listaVacia, campoTexto, campoDinero, selector, segmentado, marcarChips, etiqueta, errorCampo, icono,
 } from '../ui/ui.js';
-import { registrarPantalla, ir, salir } from '../ui/router.js';
+import { registrarPantalla, alEntrar, ir, salir } from '../ui/router.js';
 import { saldosCuentas, saldoCuenta, movimientosDeCuenta, capitalTotal } from '../core/capital.js';
 import { saldoInicialPara } from '../core/anotar.js';
 import { revisarPesos, formatoPesos } from '../core/dinero.js';
 import { normalizarNombre } from '../core/nota.js';
-import { formatoCorto, hoy } from '../core/fechas.js';
+import { formatoFecha, hoy } from '../core/fechas.js';
 import { abrirCierre } from './cierre.js';
 import { abrirMovimiento } from './registrar.js';
 import { abrirPagar } from './prestamo-acciones.js';
@@ -125,6 +125,14 @@ export function opcionesCuentas(d = store.datos(), { incluir = null } = {}) {
     .map((c) => ({ valor: c.id, texto: c.archivada ? `${c.nombre} (archivada)` : c.nombre }));
 }
 
+/** «¿A cuál cuenta?»: todas a la vista, de un toque. Con muchas, la lista desplegable. */
+export const campoCuenta = (campo) => (campo.opciones.length > 6 ? selector(campo) : segmentado({ ...campo, clase: 'chips--cuentas' }));
+/** Escoge la cuenta desde el código (cuando la escogida no alcanzaba). */
+export function ponerCuenta(form, nombre, id) {
+  form.elements.namedItem(nombre).value = id;
+  form.querySelectorAll(`input[type="radio"][name="${nombre}"]`).forEach(marcarChips);
+}
+
 /** Si no hay cuentas, invita a crear una. Devuelve true si ya hay al menos una. */
 export async function asegurarCuenta() {
   if (store.datos().cuentas.some((c) => !c.archivada)) return true;
@@ -172,7 +180,7 @@ function renderCuentas(cont) {
   pintar(cont, html`
     <div class="pila pila--grande">
       <div class="lista bento">
-        <div class="bi-total"><strong>Total · Capital General</strong>${cifra(cap.total, { tam: 'l', signo: cap.total < 0 })}</div>
+        <div class="bi-total"><span class="capital__rotulo">Capital General</span>${cifra(cap.total, { tam: 'l', signo: cap.total < 0 })}</div>
         ${activas.map(filaCuenta)}
         ${fila({ titulo: 'Cartera general', subtitulo: 'Lo que te deben', derecha: cifra(cap.cartera.total, { tam: 's' }), ruta: 'inicio', avatar: icono('clientes', { tam: 20 }) })}
       </div>
@@ -191,6 +199,18 @@ function renderCuentas(cont) {
 }
 
 // ---------- Detalle de cuenta ----------
+
+const PASO = 100;
+let limite = PASO;
+alEntrar('cuenta', /#\/(prestamo|producto|cliente)\?/, () => { limite = PASO; });
+
+const filasDe = (movs) => html`<div class="lista">${movs.slice(0, limite).map((m) => fila({
+    titulo: sinDibujos(m.titulo),
+    subtitulo: formatoFecha(m.fecha) + (m.detalle ? ' · ' + m.detalle : ''),
+    derecha: cifra(m.valor, { tam: 's', signo: true }),
+    attrs: { 'data-accion': 'mov', 'data-col': m.ref.col, 'data-ref': m.ref.id },
+  }))}</div>
+  ${movs.length > limite ? boton(`Ver más (faltan ${movs.length - limite})`, { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'mas' } }) : ''}`;
 
 function renderCuenta(cont, { id } = {}) {
   const c = store.obtener('cuentas', id);
@@ -224,14 +244,7 @@ function renderCuenta(cont, { id } = {}) {
       </div>
       <div class="pila pila--chica">
         <div class="seccion-titulo">Movimientos</div>
-        ${movs.length
-          ? html`<div class="lista">${movs.slice(0, 150).map((m) => fila({
-            titulo: sinDibujos(m.titulo),
-            subtitulo: formatoCorto(m.fecha) + (m.detalle ? ' · ' + m.detalle : ''),
-            derecha: cifra(m.valor, { tam: 's', signo: true }),
-            attrs: { 'data-accion': 'mov', 'data-col': m.ref.col, 'data-ref': m.ref.id },
-          }))}</div>`
-          : listaVacia({ titulo: 'Sin movimientos todavía' })}
+        ${movs.length ? html`<div class="pila" data-movs>${filasDe(movs)}</div>` : listaVacia({ titulo: 'Sin movimientos todavía' })}
       </div>
       ${sinMovimientos ? boton('Borrar', { variante: 'texto', icono: 'borrar', bloque: true, attrs: { 'data-borra': '1', 'data-accion': 'borrar' } }) : ''}
     </div>`, {
@@ -249,6 +262,7 @@ function renderCuenta(cont, { id } = {}) {
         toast('Cuenta borrada', { accion: { texto: 'Deshacer', alTocar: () => store.fijar('cuentas', id, {}) } });
       }
     },
+    mas: () => { limite += PASO; montar($('[data-movs]', cont), filasDe(movs)); },
     mov: (el) => abrirOrigen(el.dataset.col, el.dataset.ref),
   });
   const formSaldo = $('[data-reg="poner-saldo"]', cont);

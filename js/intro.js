@@ -11,10 +11,16 @@ addEventListener('error', (e) => {
 
 // Animación de entrada (los movimientos están en css/intro.css). Sale al abrir la app; no cuando se recarga (al entrar o al
 // actualizar) ni al volver a ella, ni si el aparato pide menos movimiento. Un toque la termina.
+// Completa solo la primera vez del día; después, solo el logo viajando a su sitio.
 (() => {
   const raiz = document.documentElement;
   if (performance.getEntriesByType('navigation')[0]?.type !== 'navigate' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   raiz.classList.add('con-intro');
+  try {
+    const d = new Date(), hoy = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    if (localStorage.getItem('finanzas-al-korte.intro') === hoy) raiz.classList.add('intro-corta');
+    else localStorage.setItem('finanzas-al-korte.intro', hoy);
+  } catch { /* sin almacenamiento, la animación completa */ }
 
   const espera = (ms) => new Promise((r) => setTimeout(r, ms));
   const hasta = async (busca, ms) => { // mira cada 50 ms; si se acaba el tiempo, sigue con lo que haya
@@ -29,7 +35,17 @@ addEventListener('error', (e) => {
     raiz.classList.add('intro-ya');
     const intro = await hasta(() => document.querySelector('.intro'), 3000);
     const partes = intro.getAnimations({ subtree: true });
-    for (const toque of ['pointerdown', 'keydown']) addEventListener(toque, () => partes.forEach((a) => a.finish()), { once: true });
+    for (const toque of ['pointerdown', 'keydown']) addEventListener(toque, soloTermina, { once: true });
+    function soloTermina(ev) {
+      if (!raiz.classList.contains('con-intro') || raiz.classList.contains('intro-sale')) return; // ya salió o va saliendo: el toque es de la app
+      partes.forEach((a) => a.finish());
+      // Ese toque no llega a lo que hay debajo, aunque la animación se quite antes de levantar el dedo.
+      if (ev.type === 'keydown') { ev.preventDefault(); return; }
+      const tragar = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+      addEventListener('touchend', tragar, { capture: true, passive: false, once: true });
+      addEventListener('click', tragar, { capture: true, once: true });
+      addEventListener('pointerup', () => setTimeout(() => { window.removeEventListener('touchend', tragar, true); window.removeEventListener('click', tragar, true); }, 400), { once: true });
+    }
     await terminen(partes);
 
     // El logo espera quieto a que la app tenga qué mostrar; después viaja a su sitio y el negro sube hasta ser la barra de arriba.
@@ -49,7 +65,7 @@ addEventListener('error', (e) => {
 
   mostrar().catch((e) => console.error('Animación de entrada:', e?.message)).finally(() => {
     if (destino) destino.style.visibility = '';
-    raiz.classList.remove('con-intro', 'intro-ya', 'intro-sale');
+    raiz.classList.remove('con-intro', 'intro-ya', 'intro-sale', 'intro-corta');
     document.querySelector('.intro')?.remove();
   });
 })();

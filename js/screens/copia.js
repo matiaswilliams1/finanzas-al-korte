@@ -2,9 +2,11 @@
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import * as auth from '../data/auth.js';
+import { leerTexto } from '../data/drive.js';
 import { ir } from '../ui/router.js';
 import { html, montar, delegar, boton, abrirHoja, toast, $, recargar } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
+import { pedir } from '../ui/nativo.js';
 import { diasEntre, formatoFecha, hoy } from '../core/fechas.js';
 import { FECHA_FABRICA } from '../data/esquema.js';
 
@@ -13,7 +15,8 @@ export async function guardarCopia() {
   const donde = await descargarArchivo(`finanzas-al-korte-copia-${hoy()}.json`, JSON.stringify(store.exportarCopia()), 'application/json');
   if (!donde) { toast('No se guardó la copia', { tipo: 'error' }); return false; }
   localStorage.setItem('finanzas-al-korte.copia', new Date().toISOString());
-  toast(donde === 'compartir' ? 'Copia guardada' : 'Copia guardada en tus descargas', { tipo: 'ok' });
+  const sinFotos = store.datos().fotos.length ? ' (sin las fotos)' : '';
+  toast(donde === 'compartir' ? `Copia guardada${sinFotos}` : `Copia guardada en tus descargas${sinFotos}`, { tipo: 'ok' });
   return true;
 }
 
@@ -61,20 +64,28 @@ async function preguntarComoCargar({ cambios, fotos }, que) {
   return modo;
 }
 
+// Con años de datos el celular queda pensando unos segundos: que lo diga antes de empezar.
+async function pensando(mensaje) {
+  const quitar = toast(mensaje, { duracion: 60000 });
+  await new Promise((r) => setTimeout(r, 50));
+  return quitar;
+}
+
 /** Carga el archivo escogido. `true` si quedó cargado. */
 export async function recuperar(archivo) {
   let copia, comparada;
-  try { copia = JSON.parse(await archivo.text()); } catch { toast('No se pudo leer: está dañado o no es una copia. No se cambió nada', { tipo: 'error', duracion: 8000 }); return false; }
-  try { comparada = store.compararCopia(copia); } catch (e) { toast(e instanceof TypeError ? 'Esa copia está dañada. No se cambió nada: usa otra copia' : e.message, { tipo: 'error', duracion: 8000 }); return false; }
+  const quitar = await pensando('Abriendo la copia…');
+  try { copia = JSON.parse(await leerTexto(archivo)); } catch { toast('No se pudo leer: está dañado o no es una copia. No se cambió nada', { tipo: 'error', duracion: 8000 }); return false; }
+  try { comparada = store.compararCopia(copia); } catch (e) { toast(e.constructor === Error ? e.message : 'Esa copia está dañada. No se cambió nada: usa otra copia', { tipo: 'error', duracion: 8000 }); return false; }
   const que = queTrae(copia);
+  quitar?.();
   // Aparato nuevo o recién «Borrar todo»: la persona quiere la copia completa, no hay nada que preguntar ni que guardar antes.
   const modo = !comparada.traeViejo ? 'agregar' : comparada.vacia ? 'todo' : await preguntarComoCargar(comparada, que);
   if (!modo || (modo === 'volver' && !(await guardarCopia()))) return false;
-  if (modo === 'agregar' && !(await store.importarCopia(copia)).nuevos) toast('No faltaba nada: todo sigue como está', { tipo: 'ok', duracion: 6000 });
-  else {
-    if (modo !== 'agregar') await store.volverACopia(copia);
-    toast(`Listo. ${que}`, { tipo: 'ok', duracion: 7000 });
-  }
+  await pensando('Recuperando la copia…');
+  const { nuevos, saldos = [] } = modo === 'agregar' ? await store.importarCopia(copia) : await store.volverACopia(copia);
+  if (nuevos === 0) toast('No faltaba nada: todo sigue como está', { tipo: 'ok', duracion: 6000 });
+  else toast(`Listo. ${que}${saldos.length ? `. ${saldos.join(' y ')}: ${saldos.length === 1 ? 'quedó' : 'quedaron'} con el saldo de la copia` : ''}`, { tipo: 'ok', duracion: saldos.length ? 10000 : 7000 });
   ir('inicio', {}, { reemplaza: true });
   return true;
 }
@@ -82,14 +93,14 @@ export async function recuperar(archivo) {
 /** El toque en «Subir a Google» o «Conectar»: siempre dice en qué quedó. */
 export async function subirAGoogle() {
   const { tipo, motivo } = await sync.sincronizar({ interactivo: true });
-  if (tipo === 'actualizar-app') { toast('Hay una versión nueva de la app', { duracion: 9000, accion: { texto: 'Actualizar', alTocar: recargar } }); return; }
+  if (tipo === 'sincronizado') return; // ya lo dice arriba: «Guardado»
+  if (tipo === 'actualizar-app') { toast(pedir ? 'En tu otro aparato hay una versión más nueva de la app. Instálala también aquí' : 'Hay una versión nueva de la app', { duracion: 9000, accion: pedir ? undefined : { texto: 'Actualizar', alTocar: recargar } }); return; }
   const [texto, clase] = {
-    sincronizado: ['Guardado en Google', 'ok'],
     pendiente: ['Subiendo lo último a Google…', 'info'],
     'sin-conexion': ['Sin internet. Todo queda en este aparato y sube cuando vuelva', 'info'],
     'otra-cuenta': [`Estos datos son de ${auth.sesionGuardada()?.email}. Toca otra vez y escoge esa cuenta`, 'error'],
     reconectar: [motivo || 'No se completó la entrada con Google. Toca otra vez', 'error'],
-  }[tipo] || ['No se pudo guardar en Google. Todo sigue en este aparato: intenta más tarde', 'error'];
+  }[tipo] || [motivo || 'No se pudo guardar en Google. Todo sigue en este aparato: intenta más tarde', 'error'];
   toast(texto, { tipo: clase, duracion: 6000 });
 }
 
@@ -98,6 +109,8 @@ export function diasSinGuardar() {
   const google = localStorage.getItem('finanzas-al-korte.modo') === 'google';
   const ultima = localStorage.getItem(google ? 'finanzas-al-korte.ultimaSync' : 'finanzas-al-korte.copia') || '';
   // Lo sembrado de fábrica (año 2000) no es de la persona: no cuenta.
-  const primero = Object.values(store.documento().colecciones).flat().map((r) => r.updatedAt || '').filter((t) => t > ultima && t > FECHA_FABRICA).sort()[0];
+  let primero = '';
+  // Sin copia todavía, lo borrado no se pierde: no hay por qué avisar.
+  for (const lista of Object.values(store.documento().colecciones)) for (const { updatedAt: t = '', deleted } of lista) if (t > ultima && t > FECHA_FABRICA && (google || ultima || !deleted) && (!primero || t < primero)) primero = t;
   return primero ? diasEntre(hoy(new Date(primero)), hoy()) : 0;
 }

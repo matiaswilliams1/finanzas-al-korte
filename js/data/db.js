@@ -1,4 +1,4 @@
-// IndexedDB: una base por perfil. Almacenes: kv (doc, pendientes) y fotos (Blob JPEG por id).
+// IndexedDB: una base por perfil. Almacenes: kv (doc, diario, pendientes, visto) y fotos (Blob JPEG por id).
 export function nombreBase(perfil) {
   return perfil === 'local' ? 'finanzas-al-korte-local' : 'finanzas-al-korte-g-' + String(perfil).replace(/^g:/, '').toLowerCase();
 }
@@ -11,7 +11,7 @@ export function abrir(perfil, { existente = false } = {}) {
     let cerrado = false;
     const bloqueada = (m) => { if (cerrado) return; cerrado = true; clearTimeout(reloj); const e = new Error(m); e.name = 'BaseBloqueada'; mal(e); };
     const reloj = setTimeout(() => bloqueada('El almacenamiento no respondió: ¿está abierta en otra pestaña?'), ESPERA_MS);
-    const r = indexedDB.open(nombreBase(perfil), 2); // 2: la primera versión de la app no tenía «fotos»
+    const r = indexedDB.open(nombreBase(perfil), 3); // 2: las fotos. 3: el diario; una pestaña con la app vieja, que no lo conoce, ya no puede guardar encima
     r.onupgradeneeded = (ev) => {
       if (existente && !ev.oldVersion) { r.transaction.abort(); return; }
       for (const a of ['kv', 'fotos']) if (!r.result.objectStoreNames.contains(a)) r.result.createObjectStore(a);
@@ -38,6 +38,12 @@ export function claves(db, almacen) {
   return pedir(db.transaction(almacen, 'readonly').objectStore(almacen).getAllKeys());
 }
 
+/** Varias claves de 'kv' tal como estaban en un mismo instante. */
+export function leerKv(db, ...claves) {
+  const s = db.transaction('kv', 'readonly').objectStore('kv');
+  return Promise.all(claves.map((k) => pedir(s.get(k))));
+}
+
 // pares: [[clave, valor], ...] en una sola transacción (todo o nada).
 export function escribir(db, almacen, pares) {
   return new Promise((ok, mal) => {
@@ -50,21 +56,24 @@ export function escribir(db, almacen, pares) {
   });
 }
 
-// Lee y escribe 'kv' en UNA transacción: fn(doc guardado, pendientes guardados) → [[clave, valor], ...] a escribir.
+// Lee y escribe 'kv' en UNA transacción: fn(diario, pendientes) → { pares: [[clave, valor], ...] } a escribir.
+// Si no le basta, no devuelve nada y se llama otra vez con el documento guardado: fn(diario, pendientes, doc o null).
 // Así dos pestañas no se pisan: cada una une lo que encuentra guardado antes de escribir.
 export function actualizarKv(db, fn) {
   return new Promise((ok, mal) => {
     const t = db.transaction('kv', 'readwrite');
     const s = t.objectStore('kv');
-    let guardado, pendientes, salida;
-    const rd = s.get('doc');
-    rd.onsuccess = () => { guardado = rd.result; };
-    const rp = s.get('pendientes');
-    rp.onsuccess = () => {
-      pendientes = rp.result;
-      try { salida = fn(guardado, pendientes || {}); } catch (e) { t.abort(); mal(e); return; }
-      for (const [k, v] of salida.pares) s.put(v, k);
+    let diario, salida;
+    const guardar = (pendientes, ...doc) => {
+      try { salida = fn(diario, pendientes, ...doc); } catch (e) { t.abort(); mal(e); return; }
+      if (salida) { for (const [k, v] of salida.pares) s.put(v, k); return; }
+      const rd = s.get('doc');
+      rd.onsuccess = () => guardar(pendientes, rd.result || null);
     };
+    const r = s.get('diario');
+    r.onsuccess = () => { diario = r.result; };
+    const rp = s.get('pendientes');
+    rp.onsuccess = () => guardar(rp.result || {});
     t.oncomplete = () => ok(salida);
     t.onerror = () => mal(t.error || new Error('No se pudo guardar en este celular o computador'));
     t.onabort = () => mal(t.error || new Error('No se pudo guardar en este celular o computador (¿sin espacio?)'));

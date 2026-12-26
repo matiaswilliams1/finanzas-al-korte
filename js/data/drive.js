@@ -1,4 +1,5 @@
 // Llamadas a la API de Google Drive. Errores: Error con .status (401 token vencido, 0 sin red).
+import { descomprimir } from './gunzip.js';
 const API = 'https://www.googleapis.com/drive/v3/files';
 const SUBIDA = 'https://www.googleapis.com/upload/drive/v3/files';
 const NOMBRE_CARPETA = 'Finanzas al Korte';
@@ -11,8 +12,20 @@ async function pedir(token, url, opciones = {}) {
   } catch {
     throw Object.assign(new Error('Sin conexión'), { status: 0 });
   }
-  if (!r.ok) throw Object.assign(new Error('Drive respondió ' + r.status), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error('Drive respondió ' + r.status), { status: r.status, lleno: r.status === 403 && /storageQuotaExceeded/.test(await r.text().catch(() => '')) });
   return r;
+}
+
+// Con años de datos el archivo pesa varios megas y viaja en cada subida: comprimido pesa seis veces menos.
+const comprimir = async (texto) => (typeof CompressionStream === 'undefined' ? new Blob([texto], { type: 'application/json' })
+  : new Response(new Blob([texto]).stream().pipeThrough(new CompressionStream('gzip')), { headers: { 'Content-Type': 'application/gzip' } }).blob());
+
+/** El texto de un archivo, venga comprimido o no: también si la persona baja de Drive el suyo y lo escoge como copia. */
+export async function leerTexto(blob) {
+  const [a, b] = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+  if (a !== 0x1f || b !== 0x8b) return blob.text(); // lo subió un aparato que no sabe comprimir
+  if (typeof DecompressionStream === 'undefined') return descomprimir(new Uint8Array(await blob.arrayBuffer()));
+  return new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).text().catch(() => { throw new SyntaxError('Archivo dañado'); });
 }
 
 const comilla = (s) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -45,7 +58,8 @@ function guardarCache(c) {
   localStorage.setItem('finanzas-al-korte.drive', JSON.stringify({ ...leerCache(), ...c }));
 }
 
-export async function asegurarCarpetas(token) {
+/** `alCambiar`: la carpeta de las fotos ya no es la de antes (la borraron, o es otra cuenta de la app). Va antes de anotar la nueva: si falla, se repite. */
+export async function asegurarCarpetas(token, alCambiar = () => {}) {
   const c = leerCache();
   const F = "mimeType='application/vnd.google-apps.folder' and trashed=false";
   const masAntigua = (await buscar(token, `name='${NOMBRE_CARPETA}' and ${F}`))[0]?.id;
@@ -57,6 +71,7 @@ export async function asegurarCarpetas(token) {
   if (!carpetaId) carpetaId = await crearCarpeta(token, NOMBRE_CARPETA);
   let fotosId = (await buscar(token, `name='fotos' and '${carpetaId}' in parents and ${F}`))[0]?.id;
   if (!fotosId) fotosId = await crearCarpeta(token, 'fotos', carpetaId);
+  if (c.fotosId !== fotosId) await alCambiar(); // también si cerró la sesión y volvió a entrar: ya no se sabe cuál era
   guardarCache({ carpetaId, fotosId });
   return { carpetaId, fotosId };
 }
@@ -70,14 +85,17 @@ export async function buscarArchivoDatos(token, carpetaId) {
 export const archivoUnido = () => leerCache().archivoId;
 export const recordarUnido = (archivoId) => guardarCache({ archivoId });
 
+// La huella del contenido: `version` también cambia por cosas que no son de los datos.
+const huella = ({ md5Checksum, version } = {}) => md5Checksum || version;
+
 export async function leerVersion(token, archivoId) {
-  const r = await pedir(token, `${API}/${archivoId}?fields=version`);
-  return (await r.json()).version;
+  const r = await pedir(token, `${API}/${archivoId}?fields=md5Checksum,version`);
+  return huella(await r.json());
 }
 
 export async function descargarDatos(token, archivoId) {
   const r = await pedir(token, `${API}/${archivoId}?alt=media`);
-  return r.json();
+  return JSON.parse(await leerTexto(await r.blob()));
 }
 
 function multipart(meta, blob, tipo) {
@@ -86,16 +104,18 @@ function multipart(meta, blob, tipo) {
   return { body: cuerpo, headers: { 'Content-Type': `multipart/related; boundary=${f}` } };
 }
 
-export async function crearDatos(token, carpetaId, doc) {
-  const m = multipart({ name: NOMBRE_DATOS, parents: [carpetaId], mimeType: 'application/json' }, new Blob([JSON.stringify(doc)]), 'application/json');
-  const r = await pedir(token, `${SUBIDA}?uploadType=multipart&fields=id`, { method: 'POST', ...m });
-  return { id: (await r.json()).id };
+export async function crearDatos(token, carpetaId, texto) {
+  const blob = await comprimir(texto), tipo = blob.type.split(';')[0];
+  const m = multipart({ name: NOMBRE_DATOS, parents: [carpetaId], mimeType: tipo }, blob, tipo);
+  const r = await (await pedir(token, `${SUBIDA}?uploadType=multipart&fields=id,md5Checksum,version`, { method: 'POST', ...m })).json();
+  return { id: r.id, version: huella(r) };
 }
 
 /** Devuelve la versión en que quedó el archivo (o nada, si Drive no la dice). */
-export async function subirDatos(token, archivoId, doc) {
-  const r = await pedir(token, `${SUBIDA}/${archivoId}?uploadType=media&fields=version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) });
-  return (await r.json().catch(() => ({}))).version;
+export async function subirDatos(token, archivoId, texto) {
+  const blob = await comprimir(texto);
+  const r = await pedir(token, `${SUBIDA}/${archivoId}?uploadType=media&fields=md5Checksum,version`, { method: 'PATCH', headers: { 'Content-Type': blob.type.split(';')[0] }, body: blob });
+  return huella(await r.json().catch(() => ({})));
 }
 
 export async function subirFoto(token, fotosId, nombre, blob) {

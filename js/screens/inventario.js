@@ -1,10 +1,10 @@
 // Compraventa: inventario, ficha del producto, compras y ventas (de contado y a crédito).
 import * as store from '../data/store.js';
 import { html, $, delegar, montar, montarSiCambia, toast, confirmar, leerFormulario, boton, cifra, etiqueta, fila, listaVacia, campoTexto, campoDinero, campoFecha, selector, segmentado, abrirHoja } from '../ui/ui.js';
-import { registrarPantalla, ir, salir } from '../ui/router.js';
+import { registrarPantalla, ir, salir, alEntrar } from '../ui/router.js';
 import { ayuda } from '../ui/ayuda.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
-import { esFechaValida, formatoFecha, formatoCorto, hoy } from '../core/fechas.js';
+import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
 import { nuevoId } from '../data/esquema.js';
 import { normalizarNombre, moraImportar } from '../core/nota.js';
 import { calcularPorcentaje, calcularTotal, calcularCuota, validarPrestamo, cronograma, fechaCierre, estadoPrestamo, crearPago } from '../core/prestamos.js';
@@ -19,7 +19,7 @@ import { fotoDe } from '../core/recibo.js';
 import { abrirEnviar } from './enviar.js';
 import { guardarFotoProducto } from './fotos.js';
 import { avisoCompra } from '../core/mensajes.js';
-import { pintar, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta, pausa } from './cuentas.js';
+import { pintar, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta, pausa, campoCuenta } from './cuentas.js';
 import { abrirFormCliente } from './clientes.js';
 import { elegirCuenta } from '../ui/saldo.js';
 
@@ -57,14 +57,68 @@ export function siguienteProducto(productos, movs, puestos) {
   return libres.find((p) => estadoProducto(p, movs).unidades > 0) || libres[0] || null;
 }
 
+const porNombre = (a, b) => a.nombre.localeCompare(b.nombre, 'es');
+
+/** Para escoger qué se vende: los 5 que más veces se vendieron en 30 días y después por abecedario. */
+export function ordenVenta(productos, movs, hoyF) {
+  const desde = sumarDias(hoyF, -29);
+  const veces = new Map();
+  for (const m of movs) if (m.tipo === 'venta' && !m.deleted && m.fecha >= desde && m.fecha <= hoyF) veces.set(m.productoId, (veces.get(m.productoId) || 0) + 1);
+  const az = [...productos].sort(porNombre);
+  const primeros = az.filter((p) => veces.has(p.id)).sort((a, b) => veces.get(b.id) - veces.get(a.id)).slice(0, 5);
+  return [...primeros, ...az.filter((p) => !primeros.includes(p))];
+}
+
+/** El producto de la última venta anotada, si todavía queda. */
+export function ultimoVendido(productos, movs) {
+  const hay = new Map(productos.filter((p) => p.propio || estadoProducto(p, movs).unidades > 0).map((p) => [p.id, p]));
+  let ultima = null;
+  for (const m of movs) if (m.tipo === 'venta' && !m.deleted && hay.has(m.productoId) && String(m.createdAt || '') >= String(ultima?.createdAt || '')) ultima = m;
+  return ultima && hay.get(ultima.productoId);
+}
+
+/** Los 5 con venta o préstamo más reciente, de primeros en la lista. */
+export function clientesRecientes(d) {
+  const hechos = [
+    ...d.prestamos.map((p) => [p, p.fechaInicio]),
+    ...d.movInventario.filter((m) => m.tipo === 'venta').map((m) => [m, m.fecha]),
+  ].filter(([x]) => x.clienteId && !x.deleted)
+    .map(([x, f]) => [x.clienteId, `${f || ''} ${x.createdAt || ''}`])
+    .sort((a, b) => b[1].localeCompare(a[1]));
+  return [...new Set(hechos.map((h) => h[0]))].map((id) => d.clientes.find((c) => c.id === id)).filter(Boolean).slice(0, 5);
+}
+
+/** Lo que se agrega al aviso de venta: del primer producto que quedó en cero o con poco. */
+export function avisoQuedan(productos, movs) {
+  for (const p of productos) {
+    if (!p || p.propio || p.suelto) continue;
+    const e = estadoProducto(p, movs);
+    if (e.unidades <= 0) return ' · se acabó';
+    if (e.bajo) return ` · ${e.unidades === 1 ? 'queda' : 'quedan'} ${e.unidades}`;
+  }
+  return '';
+}
+
+/** «Lo mismo de siempre»: lo que cuesta cada uno por los que se compran. 0 si no se sabe. */
+export function costoDeSiempre(p, movs, unidades) {
+  if (!p || !(unidades > 0)) return 0;
+  return Math.round((estadoProducto(p, movs).costoPromedio || p.costo || 0) * unidades);
+}
+
+/** Primero lo que se está acabando. */
+export function ordenCompra(productos, movs) {
+  const poco = new Set(productos.filter((p) => estadoProducto(p, movs).bajo));
+  return [...productos].sort((a, b) => poco.has(b) - poco.has(a) || porNombre(a, b));
+}
+
 export function errorEntrada(entrada, total) {
   if (!(entrada > 0) || entrada < total) return '';
   return entrada > total ? 'La entrada no puede ser más que la venta' : 'Si pagó todo, escoge «De contado»';
 }
 
-export function opcionesClientes(d, vacio = 'Sin cliente') {
+export function opcionesClientes(d, vacio = 'Sin cliente', primeros = []) {
   return [{ valor: '', texto: vacio }, { valor: '__nuevo', texto: '+ Nuevo cliente' },
-    ...d.clientes.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')).map((c) => ({ valor: c.id, texto: c.nombre }))];
+    ...[...primeros, ...d.clientes.filter((c) => !primeros.includes(c)).sort(porNombre)].map((c) => ({ valor: c.id, texto: c.nombre }))];
 }
 
 /** Hace que la opción «+ Nuevo cliente» de un selector abra el formulario y deje al cliente elegido. */
@@ -120,6 +174,8 @@ registrarPantalla('inventario', { titulo: 'Inventario', pestaña: 'inventario', 
 registrarPantalla('producto', { titulo: 'Producto', pestaña: 'inventario', atras: 'inventario', render: renderProducto });
 
 let busqueda = '';
+// Al volver de un producto se conserva lo buscado.
+alEntrar('inventario', /#\/producto\?/, () => { busqueda = ''; });
 
 function filaProducto(p, est, d) {
   const foto = fotoDe(d, p.id);
@@ -139,8 +195,9 @@ function listaProductos(d, q) {
     .filter((x) => !q || normalizarNombre(x.p.nombre).includes(q))
     .sort((a, b) => a.p.nombre.localeCompare(b.p.nombre, 'es'));
   const activos = todos.filter((x) => !x.p.archivado);
-  const enStock = activos.filter((x) => x.p.propio || x.est.unidades > 0);
-  const agotados = activos.filter((x) => !x.p.propio && x.est.unidades <= 0);
+  const acabando = activos.filter((x) => x.est.bajo);
+  const enStock = activos.filter((x) => !x.est.bajo && (x.p.propio || x.est.unidades > 0));
+  const agotados = activos.filter((x) => !x.est.bajo && !x.p.propio && x.est.unidades <= 0);
   const archivados = todos.filter((x) => x.p.archivado);
   if (!todos.length) {
     return q
@@ -149,6 +206,7 @@ function listaProductos(d, q) {
   }
   const bloque = (titulo, lista) => (lista.length ? html`<div class="pila pila--chica"><div class="seccion-titulo">${titulo}</div><div class="lista bento">${lista.map((x) => filaProducto(x.p, x.est, d))}</div></div>` : '');
   return html`<div class="pila pila--grande">
+    ${bloque('Se está acabando', acabando)}
     ${bloque('En inventario', enStock)}
     ${bloque('Agotados', agotados)}
     ${archivados.length ? html`<details class="detalles"><summary>Archivados (${archivados.length})</summary><div class="lista bento">${archivados.map((x) => filaProducto(x.p, x.est, d))}</div></details>` : ''}
@@ -159,12 +217,12 @@ function renderInventario(cont) {
   const d = store.datos();
   const raiz = pintar(cont, html`
     <div class="pila pila--grande">
+      <div class="ng-arriba">
+        ${d.productos.length ? boton('Vendí', { attrs: { 'data-accion': 'venta' } }) : ''}
+        ${boton('Agregar producto', { variante: d.productos.length ? 'secundario' : 'primario', attrs: { 'data-accion': 'nuevo' } })}
+      </div>
       ${d.productos.length > 8 ? campoTexto({ nombre: 'buscar', etiqueta: 'Buscar producto', tipo: 'search', valor: busqueda, placeholder: 'Nombre del producto' }) : ''}
       <div data-lista>${listaProductos(d, normalizarNombre(busqueda))}</div>
-      <div class="pila pila--chica">
-        ${d.productos.length ? boton('Vendí', { bloque: true, attrs: { 'data-accion': 'venta' } }) : ''}
-        ${boton('Agregar producto', { variante: d.productos.length ? 'secundario' : 'primario', bloque: true, attrs: { 'data-accion': 'nuevo' } })}
-      </div>
     </div>`, {
     venta: () => abrirVenta(),
     nuevo: () => abrirFormProducto(),
@@ -177,6 +235,13 @@ function renderInventario(cont) {
       const caja = $('[data-lista]', raiz);
       montar(caja, listaProductos(store.datos(), normalizarNombre(busqueda)));
       cargarFotos(caja);
+    });
+    buscar.addEventListener('click', () => buscar.select());
+    buscar.addEventListener('keydown', (ev) => {
+      const filas = raiz.querySelectorAll('[data-lista] .fila');
+      if (ev.key !== 'Enter' || filas.length !== 1) return;
+      ev.preventDefault();
+      filas[0].click();
     });
   } else busqueda = '';
 }
@@ -218,7 +283,7 @@ function renderProducto(cont, { id } = {}) {
         <div class="ng-unidades"><span class="ng-unidades__n ${tonoUnidades}">${Math.max(0, est.unidades)}</span><span class="texto-2">${est.unidades === 1 ? 'unidad disponible' : 'unidades disponibles'}${p.propio ? ' · se vende aunque esté en 0' : ''}</span></div>
         <div class="ng-datos">
           ${dato('Te cuesta', formatoPesos(teCuesta), 'costo-promedio')}
-          ${dato('Lo vendes a', p.precio > 0 ? formatoPesos(p.precio) : 'Sin precio')}
+          <button type="button" class="ng-dato ng-dato--toca" data-accion="precio"><span class="ng-dato__rotulo">Lo vendes a<span aria-hidden="true"> ›</span></span><span class="ng-dato__valor">${p.precio > 0 ? formatoPesos(p.precio) : 'Sin precio'}</span><span class="solo-lector">. Cambiar el precio</span></button>
           ${dato('Has vendido', unidadesTexto(est.vendidas))}
           ${dato('Has ganado', formatoPesos(est.gananciaTotal), 'ganancia-venta')}
         </div>
@@ -255,6 +320,7 @@ function renderProducto(cont, { id } = {}) {
     compra: () => abrirCompra({ productoId: id }),
     mov: (el) => abrirEditarMov(el.dataset.id),
     editar: () => abrirFormProducto({ id }),
+    precio: () => abrirFormProducto({ id, enPrecio: true }),
     'no-propio': async () => {
       // Lo que ya se vendió sin existencias se queda así: si no, la historia quedaría en negativo y trancaría compras y ventas.
       await store.juntos((t) => {
@@ -301,7 +367,7 @@ function renderProducto(cont, { id } = {}) {
 
 // ---------- Formulario de producto ----------
 
-export async function abrirFormProducto({ id = null, suelto = false } = {}) {
+export async function abrirFormProducto({ id = null, suelto = false, enPrecio = false } = {}) {
   const existente = id ? store.obtener('productos', id) : null;
   if (id && !existente) { toast('No encontramos ese producto', { tipo: 'error' }); return null; }
   const d = store.datos();
@@ -310,7 +376,7 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
   // Con compras anotadas el costo sale de ellas: escribirlo aquí no cambiaría nada.
   const conCompras = !!existente && d.movInventario.some((m) => m.productoId === id && m.tipo === 'compra');
   const costoCompras = conCompras ? Math.round(estadoProducto(existente, d.movInventario).costoPromedio) : 0;
-  const campoPrecio = campoDinero({ nombre: 'precio', etiqueta: 'Lo vendes a', valor: existente?.precio || null });
+  const campoPrecio = campoDinero({ nombre: 'precio', etiqueta: 'Lo vendes a', valor: existente?.precio || null, attrs: enPrecio ? { autofocus: true } : undefined });
   // También al completar uno que se guardó sin decir cuántos había.
   const pideUnidades = !existente || (!esSuelto && !d.movInventario.some((m) => m.productoId === id));
 
@@ -335,10 +401,11 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
           ${esSuelto ? '' : campoTexto({ nombre: 'minimo', etiqueta: 'Avisarme cuando queden', tipo: 'number', valor: existente?.minimo || '', placeholder: '0 = sin aviso', attrs: { min: '0', step: '1', inputmode: 'numeric' } })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: existente?.nota || '' })}
         </div></details>
-        ${boton(existente ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}
+        <div class="hoja__pie">${boton(existente ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
+    if (enPrecio) form.elements.namedItem('precio').select();
     // V37: el párrafo sigue a lo que se eligió en «La pagaste desde».
     const textoCuenta = $('[data-texto-cuenta]', form);
     const actualizarTexto = () => {
@@ -382,7 +449,7 @@ export async function abrirFormProducto({ id = null, suelto = false } = {}) {
           t.crear('movInventario', {
             productoId: p.id, tipo: 'compra', unidades, valor: costo * unidades, fecha: hoy(),
             cuentaId: v.cuentaId || null, clienteId: null, prestamoId: null, negocioId: campos.negocioId,
-            nota: v.cuentaId ? '' : 'Lo que ya tenía',
+            nota: v.cuentaId ? '' : 'Inventario inicial', // con esta nota va primero: deja anotar ventas de días anteriores
           });
         }
       });
@@ -403,7 +470,7 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
   if (id && (!editado || editado.tipo !== 'compra')) { toast('No encontramos esa compra', { tipo: 'error' }); return null; }
   const d = store.datos();
   const pid = editado?.productoId || productoId;
-  const productos = d.productos.filter((p) => !p.archivado || p.id === pid).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  const productos = ordenCompra(d.productos.filter((p) => !p.archivado || p.id === pid), d.movInventario);
   if (!productos.length) { toast('Primero agrega el producto.', { tipo: 'info' }); return abrirFormProducto(); }
   const cuentaIni = editado ? (editado.cuentaId || '') : (cuentaPorDefecto(d, 'sale') || '');
 
@@ -416,16 +483,34 @@ export async function abrirCompra({ productoId = null, id = null } = {}) {
           ${campoTexto({ nombre: 'unidades', etiqueta: '¿Cuántos?', tipo: 'number', valor: editado?.unidades || '', requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
           ${campoDinero({ nombre: 'valor', etiqueta: 'Pagaste en total', valor: editado?.valor || null, requerido: true })}
         </div>
-        ${selector({ nombre: 'cuentaId', etiqueta: '¿De dónde salió la plata?', valor: cuentaIni, opciones: [...opcionesCuentas(d, { incluir: editado?.cuentaId }), { valor: '', texto: 'No descontar de ninguna cuenta' }] })}
+        <div class="rc2-chips" data-siempre hidden><button type="button" class="chip rc2-chip" data-monto></button></div>
+        ${campoCuenta({ nombre: 'cuentaId', etiqueta: '¿De dónde salió la plata?', valor: cuentaIni, opciones: [...opcionesCuentas(d, { incluir: editado?.cuentaId }), { valor: '', texto: 'Ninguna' }] })}
         <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: editado?.fecha || hoy(), requerido: true })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: editado?.nota || '' })}
         </div></details>
-        ${boton(editado ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}
         ${editado ? boton('Borrar compra', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-eliminar': '1' } }) : ''}
+        <div class="hoja__pie">${boton(editado ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
+    const siempre = $('[data-siempre]', form);
+    const chip = $('[data-monto]', siempre);
+    const proponer = () => {
+      const p = store.obtener('productos', form.elements.namedItem('productoId').value);
+      const v = costoDeSiempre(p, store.datos().movInventario, entero(form.elements.namedItem('unidades').value));
+      siempre.hidden = !v || v === leerPesos(form.elements.namedItem('valor').value);
+      chip.dataset.monto = v;
+      chip.textContent = `Lo mismo de siempre: ${formatoPesos(v)}`;
+    };
+    form.addEventListener('input', proponer);
+    form.addEventListener('change', proponer);
+    chip.addEventListener('click', () => {
+      const c = form.elements.namedItem('valor');
+      c.value = formatoMiles(Number(chip.dataset.monto));
+      c.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    proponer();
 
     $('[data-eliminar]', form)?.addEventListener('click', async () => {
       const p = store.obtener('productos', editado.productoId);
@@ -468,13 +553,13 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
   if (id) return abrirEditarVenta(id);
   if (!(await asegurarCuenta())) return null;
   const d = store.datos();
-  const productos = d.productos.filter((p) => !p.archivado).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  if (!productos.length) { toast('Primero agrega el producto.', { tipo: 'info' }); return abrirFormProducto(); }
+  const hoyF = hoy();
+  const productos = ordenVenta(d.productos.filter((p) => !p.archivado), d.movInventario, hoyF);
+  if (!productos.length) { toast('Agrega el producto. ¿Solo un fiado? Toca «Presté» y «Ya me debía».', { tipo: 'info', duracion: 8000 }); return abrirFormProducto(); }
   const aj = { ...store.ajustes(), moraDefecto: moraImportar(store.ajustes()) }; // recargo solo si la persona lo escogió: esta ventana no lo muestra
   const cuentas = opcionesCuentas(d);
-  const prodIni = productos.find((p) => p.id === productoId) || siguienteProducto(productos, d.movInventario, []);
+  const prodIni = productos.find((p) => p.id === productoId) || ultimoVendido(productos, d.movInventario) || siguienteProducto(productos, d.movInventario, []);
   const textoProd = (p) => { const u = Math.max(0, estadoProducto(p, d.movInventario).unidades); return p.propio ? `${p.nombre} (sin contar)` : `${p.nombre} (${u})`; };
-  const hoyF = hoy();
   let ultimo = 'porcentaje';
   let lineas = [{ k: 0, productoId: prodIni.id, unidades: 1, valor: prodIni.precio || null, manual: false }];
   let sig = 1;
@@ -483,7 +568,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
       ${selector({ nombre: `prod-${l.k}`, etiqueta: 'Producto (los que tienes)', valor: l.productoId, opciones: productos.map((p) => ({ valor: p.id, texto: textoProd(p) })), requerido: true })}
       <div class="rejilla-2 bi-dos">
         ${campoTexto({ nombre: `uni-${l.k}`, etiqueta: '¿Cuántos?', tipo: 'number', valor: l.unidades || 1, requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
-        ${campoDinero({ nombre: `val-${l.k}`, etiqueta: 'Valor', valor: l.valor, requerido: true })}
+        ${campoDinero({ nombre: `val-${l.k}`, etiqueta: 'Total', valor: l.valor, requerido: true })}
       </div>
       <div class="pila pila--chica" data-oferta="${l.k}"></div>
       ${quitar ? boton('Quitar', { variante: 'texto', attrs: { 'data-quitar': l.k, 'aria-label': 'Quitar este producto' } }) : ''}`;
@@ -497,11 +582,11 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
         ${boton('+ Agregar otro producto', { variante: 'texto', attrs: { 'data-agregar': '1' } })}
         <div class="ng-total" data-total aria-live="polite" hidden></div>
         ${segmentado({ nombre: 'cobro', etiqueta: '¿Cómo te pagan?', valor: 'contado', opciones: [{ valor: 'contado', texto: 'De contado' }, { valor: 'fiado', texto: 'Después' }, { valor: 'cuotas', texto: 'En cuotas' }] })}
-        <div data-solo="contado">${selector({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
+        <div data-solo="contado">${campoCuenta({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
         <div class="pila" data-cliente-arriba></div>
         <div class="pila" data-solo="fiado" hidden>
           ${campoDinero({ nombre: 'entrada', etiqueta: '¿Dio algo de entrada?', valor: null })}
-          <div data-cuenta-entrada hidden>${selector({ nombre: 'cuentaEntrada', etiqueta: '¿A dónde entró?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
+          <div data-cuenta-entrada hidden>${campoCuenta({ nombre: 'cuentaEntrada', etiqueta: '¿A dónde entró?', valor: cuentaDeVenta(d) || '', opciones: cuentas })}</div>
           ${campoFecha({ nombre: 'fechaCobro', etiqueta: '¿Cuándo te paga? (opcional)', valor: '' })}
         </div>
         <div class="ng-plan bi-frec" data-solo="cuotas" hidden>
@@ -518,7 +603,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
         </div>
         <div class="tarjeta tarjeta--plana ng-vivo" data-resumen aria-live="polite"></div>
         <details class="detalles"${clienteId ? html` open` : ''}><summary>Más datos</summary><div class="detalles__cuerpo pila">
-          <div data-cliente-abajo>${selector({ nombre: 'clienteId', etiqueta: 'Cliente', valor: clienteId, opciones: opcionesClientes(d, 'Sin cliente') })}</div>
+          <div data-cliente-abajo>${selector({ nombre: 'clienteId', etiqueta: 'Cliente', valor: clienteId, opciones: opcionesClientes(d, 'Sin cliente', clientesRecientes(d)) })}</div>
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: hoyF, requerido: true })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: '' })}
         </div></details>
@@ -624,7 +709,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
           : propios.has(p.id) ? html`<span class="texto-3">Se ${n === 1 ? 'anota' : 'anotan'} ${n} más que ya tenías, a ${formatoPesos(costoUno(p))} cada una.</span>`
             : boton('Vender igual', { variante: 'secundario', bloque: true, attrs: { 'data-propio': p.id } }));
       }
-      if (!ls.length || !ls.every((l) => l.unidades >= 1 && l.valor >= 1)) { montar(caja, html`<span class="texto-2">Escribe cuántos y el valor.</span>`); return; }
+      if (!ls.length || !ls.every((l) => l.unidades >= 1 && l.valor >= 1)) { montar(caja, html`<span class="texto-2">Escribe cuántos y el total.</span>`); return; }
       const filas = [];
       let costo = 0;
       for (const l of juntarLineas(ls)) {
@@ -709,7 +794,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
         if (mal && total > 0) errores.entrada = mal;
         if (v.fecha > hoy()) errores.fecha = 'La fecha no puede ser futura';
       }
-      for (const k of Object.keys(errores)) F(k)?.closest('details')?.setAttribute('open', '');
+      for (const k of Object.keys(errores)) F(k)?.closest?.('details')?.setAttribute('open', '');
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
       const conCosto = ls.map((l) => ({ ...l, costo: costoDe(l.producto, l.unidades) }));
@@ -734,6 +819,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
       else if (entrada) texto = `¡Venta anotada! Quedó debiendo ${formatoPesos(valor - entrada)}`;
       else if (m === 'fiado') texto = '¡Venta anotada! Quedó en tu cartera';
       else texto = '¡Venta a cuotas anotada! Quedó en tu cartera';
+      texto += avisoQuedan(ls.map((l) => store.obtener('productos', l.producto.id)), store.datos().movInventario);
       const ref = venta.prestamo ? { prestamoId: venta.prestamo.id } : { movIds: venta.movs.map((x) => x.id) };
       const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
       const enlace = { texto: venta.prestamo ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
@@ -764,19 +850,19 @@ async function abrirEditarVenta(id) {
         ${selector({ nombre: 'productoId', etiqueta: 'Producto (los que tienes)', valor: editado.productoId, opciones: productos.map((p) => ({ valor: p.id, texto: textoProd(p) })), requerido: true })}
         <div class="rejilla-2 bi-dos">
           ${campoTexto({ nombre: 'unidades', etiqueta: '¿Cuántos?', tipo: 'number', valor: editado.unidades || 1, requerido: true, attrs: { min: '1', step: '1', inputmode: 'numeric' } })}
-          ${campoDinero({ nombre: 'valor', etiqueta: 'Valor', valor: editado.valor || null, requerido: true })}
+          ${campoDinero({ nombre: 'valor', etiqueta: 'Total', valor: editado.valor || null, requerido: true })}
         </div>
-        ${selector({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: editado.cuentaId || cuentaPorDefecto(d) || '', opciones: opcionesCuentas(d, { incluir: editado.cuentaId }) })}
+        ${campoCuenta({ nombre: 'cuentaId', etiqueta: '¿A dónde entró la plata?', valor: editado.cuentaId || cuentaPorDefecto(d) || '', opciones: opcionesCuentas(d, { incluir: editado.cuentaId }) })}
         <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
           ${selector({ nombre: 'clienteId', etiqueta: 'Cliente', valor: editado.clienteId || '', opciones: opcionesClientes(d, 'Sin cliente') })}
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: editado.fecha, requerido: true })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: editado.nota || '' })}
         </div></details>
-        ${boton('Guardar cambios', { tipo: 'submit', bloque: true })}
         ${boton('Enviar recibo por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-recibo': '1' } })}
         ${puedeDevolver(editado) ? boton('Devolvió una parte', { variante: 'secundario', bloque: true, attrs: { 'data-devolvio': '1' } }) : ''}
         ${boton('Borrar venta', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-eliminar': '1' } })}
         <p class="campo__ayuda">¿Quedó debiendo? Bórrala y anótala otra vez con «Después».</p>
+        <div class="hoja__pie">${boton('Guardar cambios', { tipo: 'submit', bloque: true })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
@@ -862,7 +948,7 @@ function verVentaCredito(m) {
           ${filaVivo('Fecha', formatoFecha(m.fecha))}
           ${prestamo?.fiado && prestamo.fechaCobro ? filaVivo('Quedó de pagar', formatoFecha(prestamo.fechaCobro)) : ''}
         </div>
-        ${cuotasVenta.length ? html`<div class="pila pila--chica">${cuotasVenta.map((q) => html`<div class="fila__linea"><span>Cuota ${q.n} · ${formatoCorto(q.fecha)} · ${formatoPesos(q.monto)}</span> ${q.estado === 'pagada' ? etiqueta('Pagada', 'ok') : q.estado === 'vencida' ? etiqueta('Atrasada', 'peligro') : etiqueta('Falta pagar', 'neutro')}</div>`)}</div>` : ''}
+        ${cuotasVenta.length ? html`<div class="pila pila--chica">${cuotasVenta.map((q) => html`<div class="fila__linea"><span>Cuota ${q.n} · ${formatoFecha(q.fecha)} · ${formatoPesos(q.monto)}</span> ${q.estado === 'pagada' ? etiqueta('Pagada', 'ok') : q.estado === 'vencida' ? etiqueta('Atrasada', 'peligro') : etiqueta('Falta pagar', 'neutro')}</div>`)}</div>` : ''}
         ${porDevolver(store.datos(), m.prestamoId, hoy()) > 0 ? html`<div class="banner banner--alerta pila pila--chica"><div>Te falta devolverle ${formatoPesos(porDevolver(store.datos(), m.prestamoId, hoy()))}</div>${boton('Ya se los devolví', { bloque: true, attrs: { 'data-ya-devolvi': '1' } })}</div>` : ''}
         <p class="texto-2">Los pagos y el recargo se manejan en la venta.</p>
         ${prestamo ? boton(abonos.length ? 'Ver abonos ▸' : 'Ver la venta', { bloque: true, attrs: { 'data-ver': '1' } }) : ''}

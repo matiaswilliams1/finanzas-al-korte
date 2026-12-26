@@ -4,7 +4,7 @@ import { estadoPrestamo, cronograma } from './prestamos.js';
 import { loQueDebe, quienMeDebe } from './clientes.js';
 import { movsDeVenta, PLURAL } from './mensajes.js';
 import { formatoPesos } from './dinero.js';
-import { formatoCorto } from './fechas.js';
+import { formatoFecha } from './fechas.js';
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
 const suma = (l) => l.reduce((s, x) => s + (x.valor || 0), 0);
@@ -99,16 +99,19 @@ export function recibo(datos, ref, hoy) {
     // Si pagó más de lo que debía, lo anterior es lo que de verdad debía. El recargo de ese mismo día se cuenta después del abono.
     const antes = Math.min(debia({ ...ese, pagos: ese.pagos.filter((g) => g.id !== pago.id) }), quedo + pago.valor);
     return {
-      ...base, titulo: ref.titulo || (quedo ? 'Abono recibido' : 'Deuda pagada'), fecha: pago.fecha, rotulo: p.importado ? 'Por la deuda anterior' : `Por ${venta ? 'la compra' : 'el préstamo'} del ${formatoCorto(p.fechaInicio)}`,
+      ...base, titulo: ref.titulo || (quedo ? 'Abono recibido' : 'Deuda pagada'), fecha: pago.fecha, rotulo: p.importado ? 'Por la deuda anterior' : `Por ${venta ? 'la compra' : 'el préstamo'} del ${formatoFecha(p.fechaInicio, hoy)}`,
       cosas: cosasDe(datos, p).map((x) => ({ ...x, detalle: x.detalle || formatoPesos(x.valor), valor: null })), // aquí el valor no suma: ya está en el saldo anterior
       cuentas: conValor([{ texto: 'Saldo anterior', valor: antes }, { texto: `Abono${enCuenta(datos, pago.cuentaId)}`, valor: -pago.valor }, { texto: 'Pagado de más', valor: quedo + pago.valor - antes }]),
-      total: igual ? saldo : { texto: `Saldo al ${formatoCorto(pago.fecha)}`, valor: quedo }, nota: igual ? '' : `Saldo de hoy: ${formatoPesos(total)}`,
+      total: igual ? saldo : { texto: `Saldo al ${formatoFecha(pago.fecha, hoy)}`, valor: quedo }, nota: igual ? '' : `Saldo de hoy: ${formatoPesos(total)}`,
       ...(igual ? plan(datos, clienteId, hoy, total) : { proximos: [], termina: null }),
     };
   }
 
   if (p) {
-    const est = estadoPrestamo(p, datos.pagos || [], hoy);
+    const e = estadoPrestamo(p, datos.pagos || [], hoy);
+    // El recargo que salió el mismo día en que lo pagó se cobró: no es «Pagado de más».
+    const ultimo = vivos(datos.pagos).filter((g) => g.prestamoId === p.id && g.tipo !== 'nopago').sort(reciente)[0];
+    const est = !ultimo ? e : { ...e, moraCausada: Math.max(e.moraCausada, Math.min(e.pagado + e.descontado - p.totalDevolver, estadoPrestamo(p, datos.pagos.filter((g) => g !== ultimo), ultimo.fecha).moraCausada)) };
     const activa = !p.estado || p.estado === 'activo';
     const cosas = cosasDe(datos, p);
     const porCuotas = p.totalDevolver - suma(cosas);
@@ -133,7 +136,7 @@ export function recibo(datos, ref, hoy) {
       const nombres = suyo.map((x) => x.nombre);
       return {
         ...(suyo.find((x) => x.fotoId) || suyo[0]), valor: d.totalDevolver, nombre: nombres.length > 2 ? `${nombres[0]}, ${nombres[1]} y ${nombres.length - 2} más` : nombres.join(' y '),
-        detalle: `${d.importado ? 'Saldo al ' : ''}${formatoCorto(d.fechaInicio)}${i.diasAtraso > 0 ? ` · atrasado ${i.diasAtraso} día${i.diasAtraso === 1 ? '' : 's'}` : ''}`,
+        detalle: `${d.importado ? 'Saldo al ' : ''}${formatoFecha(d.fechaInicio, hoy)}${i.diasAtraso > 0 ? ` · atrasado ${i.diasAtraso} día${i.diasAtraso === 1 ? '' : 's'}` : ''}`,
       };
     }),
     cuentas: cambios(deudas), total: saldo, nota: total ? '' : 'No tiene saldos pendientes',

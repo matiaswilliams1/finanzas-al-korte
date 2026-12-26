@@ -42,7 +42,7 @@ export function negocioQueVende(datos) {
 }
 
 // El negocio al que se le carga un gasto del día: el que vende o, si solo presta servicios (barbería, despacho), ese.
-export const negocioDelGasto = (datos) => negocioQueVende(datos) || vivos(datos.negocios).find((n) => n.id === 'neg-servicios' || n.id === 'neg-comisiones')?.id || null;
+const negocioDelGasto = (datos) => negocioQueVende(datos) || vivos(datos.negocios).find((n) => n.id === 'neg-servicios' || n.id === 'neg-comisiones')?.id || null;
 
 const QUE = {
   venta: { tipo: 'ingreso', categoriaId: 'cat-ventas', nota: 'Ventas del día' },
@@ -85,9 +85,3 @@ export function juntarCierre(anteriores, nuevas) {
 }
 
 export const cierreDe = (datos, fecha) => vivos(datos.cierres).find((c) => c.id === fecha) || null;
-
-// La tarjeta «Cerrar el día» sale desde las 5 p. m., o desde el último aviso si es antes.
-export function tocaCerrar({ hora, avisos = [], cerrado }) {
-  const ultimo = avisos[avisos.length - 1];
-  return !cerrado && hora >= (ultimo && ultimo < '17:00' ? ultimo : '17:00');
-}

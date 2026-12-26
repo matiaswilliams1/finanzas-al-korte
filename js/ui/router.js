@@ -65,6 +65,12 @@ export function registrarPantalla(nombre, def) {
 // Extra de la pieza 4: la barra superior y la navegación se enteran de cada cambio de ruta.
 export function alCambiarRuta(fn) { oyentes.add(fn); return () => oyentes.delete(fn); }
 
+/** Corre `fn` al entrar a la pantalla desde otra parte, no al volver de algo que se abrió desde ella (`detalle`). Va antes de pintarla. */
+export const alEntrar = (nombre, detalle, fn) => globalThis.addEventListener?.('hashchange', ({ oldURL, newURL }) => {
+  const esa = new RegExp(`#/${nombre}(\\?|$)`);
+  if (esa.test(newURL) && !esa.test(oldURL) && !detalle.test(oldURL)) fn();
+});
+
 export function rutaActual() {
   const h = location.hash.replace(/^#\/?/, '');
   const i = h.indexOf('?');
@@ -112,6 +118,8 @@ export const irPestana = (nombre) => enTurno(async () => {
 // Con el dedo puesto no se repinta: el botón tocado se cambiaría por otro antes de soltarlo y el toque se perdería.
 // Tampoco mientras se escribe en un campo ni con la cámara abierta.
 let dedo = 0, camara = false, luego = null;
+/** Cuántas veces se ha armado una pantalla: para no armarla otra vez si ya salió con lo último que se anotó. */
+export const pintadas = () => ficha;
 const aMedias = () => [...document.querySelectorAll('#vista input[name]')].filter((i) => i.type !== 'search' && i.value !== i.defaultValue);
 const soltar = (ms) => { const este = dedo; setTimeout(() => { if (dedo !== este) return; dedo = 0; if (luego) repintar(); }, ms); };
 export function repintar() {

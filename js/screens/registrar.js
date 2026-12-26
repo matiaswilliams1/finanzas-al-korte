@@ -9,10 +9,10 @@ import { formatoPesos, revisarPesos } from '../core/dinero.js';
 import { ultimosUsados, cambiosDeSaldo, categoriaPorDefecto, categoriaEscrita, cuentasDeDiario } from '../core/anotar.js';
 import { saldoCuenta } from '../core/capital.js';
 import { elegirCuenta } from '../ui/saldo.js';
-import { esFechaValida, hoy, formatoCorto } from '../core/fechas.js';
+import { esFechaValida, hoy, formatoFecha } from '../core/fechas.js';
 import { estadoPrestamo } from '../core/prestamos.js';
 import { normalizarNombre } from '../core/nota.js';
-import { hojaForm, alEnviar, opcionesCuentas, asegurarCuenta, iniciales } from './cuentas.js';
+import { hojaForm, alEnviar, opcionesCuentas, asegurarCuenta, iniciales, campoCuenta, ponerCuenta } from './cuentas.js';
 import { abrirAbono, abrirPagar } from './prestamo-acciones.js';
 import { entradasRegistrar } from '../modulos/registro.js';
 import { rutaActual } from '../ui/router.js';
@@ -29,7 +29,7 @@ async function preguntarYaEnSaldo(cuentaId, fecha) {
   let r = null;
   const { cerrada } = abrirHoja({
     titulo: '¿Esta plata ya estaba contada en el saldo que escribiste?',
-    contenido: html`<p class="texto-2">La fecha es ${formatoCorto(fecha)}, antes de que crearas «${c.nombre}». Si ya estaba contada, el saldo de hoy no cambia.</p>
+    contenido: html`<p class="texto-2">La fecha es ${formatoFecha(fecha)}, antes de que crearas «${c.nombre}». Si ya estaba contada, el saldo de hoy no cambia.</p>
       <div class="hoja__pie">${boton('No', { variante: 'secundario', attrs: { 'data-r': 'no' } })}${boton('Sí', { attrs: { 'data-r': 'si' } })}</div>`,
     alAbrir: (el, cerrar) => delegar(el, 'click', '[data-r]', (ev, b) => { r = b.dataset.r === 'si'; cerrar(); }),
   });
@@ -89,6 +89,13 @@ function porDefecto(d, tipo) {
   return { cuentaId, categoriaId, destinoId };
 }
 
+/** Lo que ya se ha escrito en «¿En qué?» para ese tipo, lo más reciente primero. */
+export function notasRecientes(movs, tipo) {
+  const m = movs.filter((x) => x.tipo === tipo && !x.deleted && x.nota)
+    .sort((a, b) => `${b.fecha} ${b.createdAt || ''}`.localeCompare(`${a.fecha} ${a.createdAt || ''}`));
+  return [...new Set(m.map((x) => x.nota.trim()).filter(Boolean))].slice(0, 30);
+}
+
 function validarMovimiento(form, v, esTransf) {
   const errores = {};
   const valor = Number.isInteger(v.valor) ? v.valor : 0;
@@ -135,15 +142,16 @@ export async function abrirMovimiento({ tipo, id = null, cuentaId = null } = {})
     contenido: html`
       <form class="pila" novalidate>
         ${campoDinero({ nombre: 'valor', etiqueta: 'Valor', valor: editado?.valor || null, requerido: true, attrs: { autofocus: true } })}
-        ${esTransf ? '' : campoTexto({ nombre: 'nota', etiqueta: tipo === 'gasto' ? '¿En qué? (opcional)' : '¿De qué? (opcional)', valor: editado?.nota || '', placeholder: tipo === 'gasto' ? 'Ej: arriendo, gasolina' : 'Ej: un corte', attrs: { maxlength: '80', autocomplete: 'off' } })}
-        ${selector({ nombre: 'cuentaId', etiqueta: esTransf ? 'De la cuenta' : tipo === 'gasto' ? '¿De cuál cuenta sale?' : '¿A cuál cuenta entra?', valor: cuentaIni, opciones: cuentas, requerido: true })}
-        ${esTransf ? selector({ nombre: 'cuentaDestinoId', etiqueta: 'A la cuenta', valor: destinoIni, opciones: cuentas, requerido: true }) : ''}
+        ${esTransf ? '' : campoTexto({ nombre: 'nota', etiqueta: tipo === 'gasto' ? '¿En qué? (opcional)' : '¿De qué? (opcional)', valor: editado?.nota || '', placeholder: tipo === 'gasto' ? 'Ej: arriendo, gasolina' : 'Ej: un corte', attrs: { maxlength: '80', autocomplete: 'off', list: 'bi-notas' } })}
+        ${esTransf ? '' : html`<datalist id="bi-notas">${notasRecientes(d.movimientos, tipo).map((n) => html`<option value="${n}"></option>`)}</datalist>`}
+        ${campoCuenta({ nombre: 'cuentaId', etiqueta: esTransf ? 'De la cuenta' : tipo === 'gasto' ? '¿De cuál cuenta sale?' : '¿A cuál cuenta entra?', valor: cuentaIni, opciones: cuentas, requerido: true })}
+        ${esTransf ? campoCuenta({ nombre: 'cuentaDestinoId', etiqueta: 'A la cuenta', valor: destinoIni, opciones: cuentas, requerido: true }) : ''}
         <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: editado?.fecha || hoy(), requerido: true })}
           ${esTransf ? campoTexto({ nombre: 'nota', etiqueta: 'Nota (opcional)', valor: editado?.nota || '' }) : ''}
         </div></details>
-        ${boton(editado ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}
         ${editado ? boton('Borrar', { variante: 'texto', bloque: true, attrs: { 'data-borra': '1', 'data-eliminar': '1' } }) : ''}
+        <div class="hoja__pie">${boton(editado ? 'Guardar cambios' : 'Guardar', { tipo: 'submit', bloque: true })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
@@ -204,7 +212,7 @@ export async function abrirMovimiento({ tipo, id = null, cuentaId = null } = {})
           if (!cid) return;
           if (cid !== v.cuentaId) {
             campos.cuentaId = cid;
-            if (form.elements.cuentaId) form.elements.cuentaId.value = cid;
+            if (form.elements.cuentaId) ponerCuenta(form, 'cuentaId', cid);
           }
         }
         const m = await crearMovimiento(campos);
@@ -226,10 +234,11 @@ export async function abrirCobro(clienteId) {
     .filter((x) => !x.est.cerrado && x.est.saldo > 0)
     .sort((a, b) => (b.est.aCobrarHoy > 0) - (a.est.aCobrarHoy > 0) || String(a.cli?.nombre || '').localeCompare(String(b.cli?.nombre || ''), 'es'));
   if (!items.length) {
-    toast('Nadie te debe todavía.', { tipo: 'info' });
+    toast('Nadie te debe todavía. Anótalo primero en «Presté».', { tipo: 'info', duracion: 8000 });
     return null;
   }
   if (items.some((x) => x.p.clienteId === clienteId)) return abrirAbono(clienteId);
+  if (new Set(items.map((x) => x.p.clienteId)).size === 1) return abrirAbono(items[0].p.clienteId);
   const veces = (id) => items.filter((x) => x.p.clienteId === id).length;
   const lista = (q) => {
     const f = items.filter((x) => !q || normalizarNombre(x.cli?.nombre || '').includes(q));
@@ -237,7 +246,7 @@ export async function abrirCobro(clienteId) {
       ? html`<div class="lista">${f.map(({ p, est, cli }) => fila({
         titulo: cli?.nombre || 'Cliente',
         // Con varias deudas, la fecha dice cuál es cuál.
-        subtitulo: (veces(p.clienteId) > 1 ? `Del ${formatoCorto(p.fechaInicio)} · ` : '') + (est.diasAtraso > 0 ? `${est.diasAtraso} día${est.diasAtraso === 1 ? '' : 's'} de atraso` : est.vencido > 0 ? 'No abonó hoy' : est.cuotaHoy?.faltante > 0 ? 'Le toca hoy' : 'Al día'),
+        subtitulo: (veces(p.clienteId) > 1 ? `Del ${formatoFecha(p.fechaInicio)} · ` : '') + (est.diasAtraso > 0 ? `${est.diasAtraso} día${est.diasAtraso === 1 ? '' : 's'} de atraso` : est.vencido > 0 ? 'No abonó hoy' : est.cuotaHoy?.faltante > 0 ? 'Le toca hoy' : 'Al día'),
         derecha: cifra(est.saldo, { tam: 's' }),
         avatar: iniciales(cli?.nombre),
         attrs: { 'data-accion': 'elegir', 'data-id': p.id },
@@ -251,7 +260,14 @@ export async function abrirCobro(clienteId) {
       <div data-lista>${lista('')}</div>
     </div>`,
   }, (el, cerrar) => {
-    $('[name="buscar"]', el).addEventListener('input', (ev) => montar($('[data-lista]', el), lista(normalizarNombre(ev.target.value))));
+    const buscar = $('[name="buscar"]', el);
+    buscar.addEventListener('input', () => montar($('[data-lista]', el), lista(normalizarNombre(buscar.value))));
+    buscar.addEventListener('keydown', (ev) => {
+      const filas = el.querySelectorAll('[data-accion="elegir"]');
+      if (ev.key !== 'Enter' || filas.length !== 1) return;
+      ev.preventDefault();
+      cerrar(filas[0].dataset.id);
+    });
     delegar(el, 'click', '[data-accion="elegir"]', (ev, b) => cerrar(b.dataset.id));
   });
   if (!elegido) return null;

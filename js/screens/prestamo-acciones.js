@@ -1,22 +1,22 @@
 // Acciones sobre un préstamo: pagar, pago rápido, no pagó, descuento, pérdida.
 import * as store from '../data/store.js';
 import {
-  html, $, toast, confirmar, celebrar, mostrarErrores, boton, campoDinero, campoFecha, campoArea, selector, etiqueta, errorCampo,
+  html, $, toast, confirmar, celebrar, mostrarErrores, boton, campoDinero, campoFecha, campoArea, etiqueta, errorCampo,
 } from '../ui/ui.js';
 import { formatoPesos, formatoMiles, leerPesos, revisarPesos } from '../core/dinero.js';
 import { loQueDebe, resumenDebe, textoNoAbono } from '../core/clientes.js';
 import { avisoAbono, avisoTermino } from '../core/mensajes.js';
-import { esFechaValida, formatoCorto, hoy, sumarDias } from '../core/fechas.js';
-import { estadoPrestamo, pagoSugerido, validarPago, marcarPerdida, cuentaParaCobro as cuentaCobroDe, crearPago, crearNoPago, crearDescuento, puedeMarcarNoPago } from '../core/prestamos.js';
+import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
+import { estadoPrestamo, pagosDe, pagoSugerido, validarPago, marcarPerdida, cuentaParaCobro as cuentaCobroDe, crearPago, crearNoPago, crearDescuento, puedeMarcarNoPago } from '../core/prestamos.js';
 import { promesaVigente, textoPromesa, cuandoPromesa, opcionesPromesa } from '../core/promesa.js';
-import { pausa, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta } from './cuentas.js';
+import { pausa, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, campoCuenta, asegurarCuenta } from './cuentas.js';
 import { abrirEnviar } from './enviar.js';
 
 function contexto(prestamoId) {
   const d = store.datos();
   const p = store.obtener('prestamos', prestamoId);
   if (!p) return null;
-  return { d, p, pagos: d.pagos.filter((x) => x.prestamoId === prestamoId), hoyF: hoy() };
+  return { d, p, pagos: pagosDe(d.pagos, prestamoId), hoyF: hoy() };
 }
 
 /** C16: cuenta del último pago del cliente, si no la del préstamo, si no efectivo. */
@@ -63,7 +63,7 @@ export async function noPago(prestamoId) {
   const abonadoHoy = pagos.filter((x) => x.tipo === 'pago' && x.fecha === hoyF).reduce((s, x) => s + x.valor, 0);
   if (abonadoHoy > 0) { toast(`${nombre} ya abonó hoy ${formatoPesos(abonadoHoy)}. Lo que falta queda pendiente`, { tipo: 'info', duracion: 6000 }); return; }
   if (!puedeMarcarNoPago(p, hoyF)) {
-    if (p.fechaPrimeraCuota && hoyF < p.fechaPrimeraCuota) toast(`Todavía no le toca: la primera cuota es el ${formatoCorto(p.fechaPrimeraCuota)}`, { tipo: 'info' });
+    if (p.fechaPrimeraCuota && hoyF < p.fechaPrimeraCuota) toast(`Todavía no le toca: la primera cuota es el ${formatoFecha(p.fechaPrimeraCuota)}`, { tipo: 'info' });
     else toast('Esta cuenta no tiene cuotas: no se marca «No abonó»', { tipo: 'info' });
     return;
   }
@@ -151,9 +151,9 @@ export function abrirPromesa(prestamoIds) {
 /** «Abonó» desde el cliente: si tiene varias deudas se pregunta de cuál; con una, va derecho. `soloHoy`: las que tocan hoy. */
 export const nombreDeuda = (p) => {
   if (p.importado) return `Deuda anterior de ${formatoPesos(p.totalDevolver)}`;
-  if (p.arrastre > 0) return `Préstamo renovado del ${formatoCorto(p.fechaInicio)}`; // lo que debe trae lo de antes
+  if (p.arrastre > 0) return `Préstamo renovado del ${formatoFecha(p.fechaInicio)}`; // lo que debe trae lo de antes
   const venta = p.origen === 'venta' || p.fiado;
-  return `${venta ? 'Venta' : 'Préstamo'} de ${formatoPesos(!venta && p.entregado > 0 ? p.entregado : p.totalDevolver)} del ${formatoCorto(p.fechaInicio)}`;
+  return `${venta ? 'Venta' : 'Préstamo'} de ${formatoPesos(!venta && p.entregado > 0 ? p.entregado : p.totalDevolver)} del ${formatoFecha(p.fechaInicio)}`;
 };
 
 /** Montos para anotar sin escribir: solo los distintos, y solo si hay de dónde escoger (sin cuotas, solo «Todo»). */
@@ -196,11 +196,13 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
   const editado = pagoId ? store.obtener('pagos', pagoId) : null;
   if (pagoId && !editado) { toast('No encontramos ese pago', { tipo: 'error' }); return null; }
   if (!(await asegurarCuenta())) return null;
-  const otros = () => store.datos().pagos.filter((x) => x.prestamoId === prestamoId && x.id !== pagoId);
+  const otros = () => pagosDe(store.datos().pagos, prestamoId).filter((x) => x.id !== pagoId);
   const est = estadoPrestamo(p, otros(), hoyF);
   // Sin cuotas no se sabe cuánto abonó: el campo arranca vacío, salvo que ya haya llegado el día en que dijo pagar.
   const vacio = (p.abierto || p.fiado) && !(p.fechaCobro && p.fechaCobro <= hoyF) && !editado && valor == null;
-  const valorIni = editado ? editado.valor : vacio ? null : (valor ?? pagoSugerido(p, est));
+  // Se propone una cuota, no todo lo atrasado: un «Guardar» de afán daría por pagada la deuda entera.
+  const cuota = p.abierto || p.fiado ? pagoSugerido(p, est) : Math.min(est.cuotas.find((c) => c.faltante > 0)?.faltante ?? est.saldo, est.saldo);
+  const valorIni = editado ? editado.valor : vacio ? null : (valor ?? cuota);
   const cliente = store.obtener('clientes', p.clienteId);
   // Con varias deudas se dice cuál es, para no confundirla con el total del cliente.
   const deCual = d.prestamos.some((x) => x.id !== p.id && x.clienteId === p.clienteId && x.estado === 'activo') ? ` · ${nombreDeuda(p)}` : '';
@@ -214,14 +216,14 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
         <p class="texto-2">${cliente?.nombre || 'Cliente'}${deCual} · debe ${formatoPesos(editado ? estadoPrestamo(p, d.pagos, hoyF).saldo : est.saldo)}</p>
         ${campoDinero({ nombre: 'valor', etiqueta: '¿Cuánto?', valor: valorIni || null, requerido: true })}
         ${rapidos.length ? html`<div class="rc2-chips">${rapidos.map((b) => html`<button type="button" class="chip rc2-chip" data-monto="${b.valor}">${b.texto} · ${formatoPesos(b.valor)}</button>`)}</div>` : ''}
-        ${selector({ nombre: 'cuentaId', etiqueta: '¿A cuál cuenta entró?', valor: editado?.cuentaId || cuentaParaCobro(d, p) || '', opciones: opcionesCuentas(d, { incluir: editado?.cuentaId }), requerido: true })}
+        ${campoCuenta({ nombre: 'cuentaId', etiqueta: '¿A cuál cuenta entró?', valor: editado?.cuentaId || cuentaParaCobro(d, p) || '', opciones: opcionesCuentas(d, { incluir: editado?.cuentaId }), requerido: true })}
         <details class="detalles"><summary>Más datos</summary><div class="detalles__cuerpo pila">
           ${campoFecha({ nombre: 'fecha', etiqueta: 'Fecha', valor: editado ? editado.fecha : (fecha || hoyF), requerido: true, min: p.fechaInicio, max: hoyF })}
           ${campoArea({ nombre: 'nota', etiqueta: 'Nota (opcional)', valor: editado?.nota || '', filas: 2 })}
           ${editado && editado.tipo !== 'nopago' ? boton('Enviar recibo por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-recibo': '1' } }) : ''}
         </div></details>
-        ${boton('Guardar', { tipo: 'submit', bloque: true })}
         ${editado ? boton('Borrar abono', { variante: 'texto', bloque: true, attrs: { 'data-eliminar': '1' } }) : ''}
+        <div class="hoja__pie">${boton('Guardar', { tipo: 'submit' })}</div>
       </form>`,
   }, (el, cerrar) => {
     const form = $('form', el);
@@ -249,7 +251,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
     });
 
     $('[data-eliminar]', form)?.addEventListener('click', async () => {
-      if (await confirmar({ titulo: 'Borrar abono', mensaje: `¿Borrar este abono de ${formatoPesos(editado.valor)}? Ese dinero se quita de la cuenta donde entró.`, aceptar: 'Borrar', peligro: true })) {
+      if (await confirmar({ titulo: 'Borrar abono', mensaje: `¿Borrar este abono de ${formatoPesos(editado.valor)}? La plata sale de tu cuenta y la persona vuelve a deberla.`, aceptar: 'Borrar', peligro: true })) {
         await store.borrar('pagos', pagoId);
         toast('Abono borrado', { tipo: 'info', duracion: 6000, accion: { texto: 'Deshacer', alTocar: () => store.actualizar('pagos', pagoId, { deleted: false }) } });
         cerrar(null);
@@ -277,7 +279,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
         toast('Abono actualizado', { tipo: 'ok' });
         cerrar(pagoId);
       } else {
-        const queda = estadoPrestamo(p, store.datos().pagos.filter((x) => x.prestamoId === prestamoId), hoyF).saldo;
+        const queda = estadoPrestamo(p, store.datos().pagos, hoyF).saldo;
         const accion = { texto: 'Deshacer', alTocar: async () => {
           await deshacer();
           toast(`Se borró el abono de ${cliente?.nombre || 'ese cliente'}: ${formatoPesos(v.valor)}`, { duracion: 5000 });
@@ -286,7 +288,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
         if (queda === 0) celebrar(textoTermino(store.datos(), p, hoyF), { ...opciones, tipo: 'fin' });
         else {
           const { total } = loQueDebe(store.datos(), p.clienteId, hoyF);
-          toast(`${cliente?.nombre || 'El cliente'} abonó ${formatoPesos(v.valor)} · queda debiendo ${formatoPesos(queda)}${total > queda ? ` (en total ${formatoPesos(total)})` : ''}`, opciones);
+          toast(`${cliente?.nombre || 'El cliente'} abonó ${formatoPesos(v.valor)} · debe ${formatoPesos(queda)}${total > queda ? ` (en total ${formatoPesos(total)})` : ''}`, opciones);
         }
         cerrar(c.id);
       }
@@ -302,7 +304,7 @@ export async function abrirDescuento(prestamoId, { pagoId = null } = {}) {
   const { p, hoyF } = ctx;
   if (p.estado === 'renovado') { toast(AVISO_RENOVADO, { tipo: 'info', duracion: 5000 }); return null; }
   const editado = pagoId ? store.obtener('pagos', pagoId) : null;
-  const otros = () => store.datos().pagos.filter((x) => x.prestamoId === prestamoId && x.id !== pagoId);
+  const otros = () => pagosDe(store.datos().pagos, prestamoId).filter((x) => x.id !== pagoId);
   const saldo = estadoPrestamo(p, otros(), hoyF).saldo;
 
   return hojaForm({

@@ -93,8 +93,8 @@ const TITULO_PLATA = /^(mis |mi |la )?(cuentas|bancos|plata|plata que tengo|teng
 const FREC = 'diari[oa]s?|semanal(?:es)?|quincenal(?:es)?|mensual(?:es)?';
 const MES_RE = MESES.join('|');
 const SUF = '(millones|millon|mil|k|m)?';
-const RE_CUOTA = new RegExp(`\\b(?:cuotas?|pagan?(?:do)?|abonan?(?:do)?|de a|x)(?:\\s+(?:${FREC}|de|a)\\b)*\\s*:?\\s*\\$?\\s*(\\d[\\d.,]*)\\s*${SUF}(?![a-z0-9])(?!\\s*(?:cuotas|dias|semanas|meses|(?:de\\s+)?(?:${MES_RE})))`, 'g');
-const RE_DEBE = new RegExp(`\\b(?:deben?|debiendo|saldo)\\s*:?\\s*\\$?\\s*(\\d[\\d.,]*)\\s*${SUF}(?![a-z0-9])(?!\\s*(?:cuotas|dias|semanas|meses))`, 'g'); // «debe 100» son 100.000
+const RE_CUOTA = new RegExp(`\\b(?:cuotas?|pagan?(?:do)?|abonan?(?:do)?|de a|x)(?:\\s+(?:${FREC}|de|a)\\b)*\\s*:?\\s*\\$?\\s*(\\d[\\d.,]*)\\s*${SUF}(?![a-z0-9]|[.,]\\d)(?!\\s*(?:cuotas|dias|semanas|meses|(?:de\\s+)?(?:${MES_RE})))`, 'g');
+const RE_DEBE = new RegExp(`\\b(?:deben?|debiendo|saldo)\\s*:?\\s*\\$?\\s*(\\d[\\d.,]*)\\s*${SUF}(?![a-z0-9]|[.,]\\d)(?!\\s*(?:cuotas|dias|semanas|meses))`, 'g'); // «debe 100» son 100.000
 // Lo que va antes se captura en vez de mirarlo con «?<!»: con eso, un iPhone anterior a iOS 16.4 no abre la app.
 const RE_CELULAR = /(^|[^\d.,$])(?:\+?57[\s-]?)?(3\d{2})[\s-]?(\d{3})[\s-]?(\d{2})[\s-]?(\d{2})(?![\d]|[.,]\d)/;
 const RE_FECHA_NUM = /(^|[^\d.,$/-])(\d{1,2})[/-](\d{1,2})(?:[/-](\d{4}|\d{2}))?(?![\d/]|[.,]\d)/; // 15/12 o 15/12/2026

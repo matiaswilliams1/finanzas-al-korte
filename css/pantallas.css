@@ -5,7 +5,7 @@
 .capital > *, .bento > .bi-total { grid-column: span 2; }
 .capital__fila, .lista.bento > .fila { display: flex; flex-flow: column; align-items: flex-start; gap: 0; width: 100%; min-width: 0; min-height: 116px; padding: 12px 14px; border: 1px solid var(--borde-tarjeta); border-radius: var(--r-l); background: var(--papel); box-shadow: var(--sombra-papel); color: var(--texto); font: inherit; text-align: left; cursor: pointer; container-type: inline-size; }
 .capital__fila:active, .lista.bento > .fila:active { background: var(--superficie-2); box-shadow: var(--sombra-oprimida); }
-.capital__fila .fila__avatar, .bento > .fila .fila__avatar { width: 36px; height: 36px; font-size: 15px; margin-bottom: auto; }
+.capital__fila .fila__avatar, .bento > .fila .fila__avatar { width: 36px; height: 36px; font-size: 15px; }
 /* La que queda sola en su renglón lo ocupa todo: nunca hay huecos. */
 .capital__fila:last-child:nth-child(odd) { grid-column: span 2; flex-flow: row; align-items: center; gap: var(--e-3); min-height: 64px; }
 .capital__fila:last-child:nth-child(odd) .fila__avatar { margin: 0; }
@@ -17,11 +17,13 @@
 /* Encoge según las letras que traiga (--letras), para que un valor enorme quepa en un renglón. */
 .capital__total { font-size: min(var(--t-xxl), calc(100cqi / (var(--letras) * .6))); font-weight: 700; line-height: 1.2; letter-spacing: -.02em; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
 .capital__nombre { margin-top: 10px; font-size: var(--t-s); font-weight: 600; color: var(--texto-2); max-width: 100%; overflow-wrap: anywhere; line-height: 1.25; }
-.capital__valor { font-size: 15px; font-size: min(21px, calc(100cqi / (var(--letras) * .6))); font-weight: 700; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
+.capital__valor, .bento > .fila .cifra { font-size: 15px; font-size: min(var(--t-l), calc(100cqi / (var(--letras) * .6))); }
+.capital__valor { font-weight: 700; white-space: nowrap; font-variant-numeric: lining-nums tabular-nums; }
 .capital__fila:last-child:nth-child(odd) .capital__nombre { flex: 1; min-width: 0; margin: 0; font-size: var(--t-m); color: var(--texto); }
 .capital__nota { margin-top: 2px; font-size: var(--t-s); color: var(--plata); }
+@supports not (width: 1cqi) { .capital__total { font-size: clamp(24px, 8.4vw, 40px); } .capital__valor, .bento > .fila .cifra { font-size: clamp(13px, 4.2vw, 20px); } .capital__nombre, .bento > .fila .fila__titulo { font-size: clamp(12px, 3.7vw, 14px) !important; } } /* iPhone anterior a iOS 16 */
 /* Cifras en metal: el degradado va recortado al texto */
-.capital__total, .pasos__total, .bi-total .cifra:not(.negativo) { background: var(--metal); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+.capital__total, .bi-total .cifra:not(.negativo) { background: var(--metal); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .bi-total .negativo { color: #FF97A1; }
 
 /* ---------- Mi negocio ---------- */
@@ -39,7 +41,7 @@
 .bi-abono { color: var(--ok); font-weight: 700; }
 .bi-botones { display: grid; grid-template-columns: 3fr 2fr; gap: 10px; margin-top: auto; padding-top: 10px; }
 .bi-botones .btn { min-height: 46px; padding-inline: var(--e-1); }
-.bi-total { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--e-2); padding: var(--e-4); border: 0; background: var(--tricolor) bottom / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; }
+.bi-total { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--e-2); padding: var(--e-4); border: 0; background: var(--tricolor) top / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; }
 .bi-total .texto-2 { color: var(--plata); }
 .bi-datos { margin: 0; }
 .bi-datos > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: var(--e-2); padding: 7px 0; border-top: 1px solid var(--borde); }
@@ -94,12 +96,6 @@ html.letra-grande .banco-op { font-size: 16px; }
 .p-foto img, .p-foto-vacia { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--superficie-2); display: grid; place-items: center; font-size: 28px; }
 .p-foto span { padding: var(--e-1) var(--e-2) var(--e-2); }
 .p-foto-grande { width: 100%; max-height: 70vh; object-fit: contain; border-radius: var(--r-m); background: var(--fondo); }
-.p-tabla-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--borde-tarjeta); border-radius: var(--r-m); background: var(--papel); box-shadow: var(--sombra-papel); }
-.p-tabla-scroll table { min-width: 680px; width: 100%; border-collapse: collapse; }
-.p-tabla-scroll th, .p-tabla-scroll td { padding: var(--e-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--borde); }
-.p-tabla-scroll th { font-size: var(--t-xs); color: var(--texto-2); font-weight: 600; white-space: nowrap; }
-.p-tabla-scroll td .campo__control { min-width: 7em; }
-[data-plan] p { margin: 0; }
 /* «Quedó de pagar»: una pastilla por fecha */
 .rc2-chips { display: flex; flex-wrap: wrap; gap: var(--e-2); }
 .rc2-chip { flex: 1 1 auto; padding: 4px 14px; border: 1px solid var(--borde-boton); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); }
@@ -120,8 +116,6 @@ html.letra-grande .banco-op { font-size: 16px; }
 .btn--texto[data-borra] { color: var(--peligro); margin-top: var(--e-4); }
 
 .di-linea { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; }
-.di-linea--grande { font-size: var(--t-l); font-weight: 700; }
-.di-linea--total { font-size: var(--t-l); font-weight: 700; border-top: 1px solid var(--borde); margin-top: var(--e-1); padding-top: var(--e-2); }
 /* Botón «?»: círculo de 22 px con área táctil de 44 px */
 .di-ayuda { position: relative; display: inline-grid; place-items: center; vertical-align: middle; width: 22px; height: 22px; margin: 0 2px; padding: 0; border: 0; border-radius: var(--r-full); background: var(--superficie-2); color: var(--texto-2); font-size: 14px; font-weight: 700; line-height: 1; }
 .di-ayuda::after { content: ""; position: absolute; inset: -11px; }
@@ -142,22 +136,21 @@ html.letra-grande .banco-op { font-size: 16px; }
 .bento > .fila .fila__cuerpo { flex: none; width: 100%; min-width: 0; margin-top: 10px; }
 .bento > .fila .fila__der { width: 100%; min-width: 0; margin: 2px 0 0; align-items: flex-start; text-align: left; }
 .bento > .fila .derecha { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.bento > .fila .cifra, .bento > .fila .derecha .negrita { font-size: 19px; }
+.bento > .fila .derecha .negrita { font-size: clamp(15px, 12cqi, 19px); }
 /* Con foto, la foto manda. */
 .bento > .fila:has(.ng-miniatura) .fila__avatar { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: var(--r-s); box-shadow: none; }
 @media (max-width: 599px) {
   /* En dos columnas, la última que queda sola ocupa el renglón: dibujo a un lado, texto al otro. */
   .bento:has(> .bi-total) > .fila:last-child:nth-child(even), .bento:not(:has(> .bi-total)) > .fila:last-child:nth-child(odd) { grid-column: span 2; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-content: center; min-height: 0; }
   .bento:has(> .bi-total) > .fila:last-child:nth-child(even) .fila__avatar, .bento:not(:has(> .bi-total)) > .fila:last-child:nth-child(odd) .fila__avatar { grid-row: span 2; align-self: center; margin: 0; }
-  .bento > .fila:last-child:has(.ng-miniatura) .fila__avatar { max-width: 132px; }
+  .bento:has(> .bi-total) > .fila:last-child:nth-child(even):has(.ng-miniatura) .fila__avatar, .bento:not(:has(> .bi-total)) > .fila:last-child:nth-child(odd):has(.ng-miniatura) .fila__avatar { max-width: 132px; }
   .bento > .fila:last-child:nth-child(n) .fila__cuerpo { align-self: end; }
 }
-@media (max-width: 374px) { .bento > .fila .cifra, .bento > .fila .derecha .negrita { font-size: 15px; } }
 
 /* ---------- Inventario ---------- */
 /* La foto no pasa de ~320 x 200 px; sin foto es un recuadro bajo con el botón «Agregar foto». */
 .ng-foto { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-l); border: 1px solid var(--borde-tarjeta); background: var(--papel); box-shadow: var(--sombra-papel); display: grid; place-items: center; max-width: 320px; max-height: 200px; margin-inline: auto; }
-.ng-foto--vacia { aspect-ratio: auto; height: 72px; }
+.ng-foto--vacia { aspect-ratio: auto; height: 72px; max-width: none; }
 .ng-foto--vacia .ng-foto__boton { position: relative; right: auto; bottom: auto; }
 .ng-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ng-foto__boton { position: absolute; right: var(--e-3); bottom: var(--e-3); }
@@ -169,7 +162,7 @@ html.letra-grande .banco-op { font-size: 16px; }
 .ng-unidades__n { font-size: var(--t-xxl); font-weight: 700; line-height: 1; }
 .ng-bajo { color: var(--alerta); }
 .ng-agotado { color: var(--peligro); }
-.ng-datos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-3) var(--e-4); }
+.ng-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7em), 1fr)); gap: var(--e-3) var(--e-4); }
 .ng-dato { min-width: 0; overflow-wrap: anywhere; }
 .ng-dato__rotulo { display: flex; align-items: center; gap: var(--e-1); font-size: var(--t-xs); color: var(--texto-3); }
 .ng-dato__valor { font-weight: 700; }
@@ -199,7 +192,6 @@ html.letra-grande .banco-op { font-size: 16px; }
 .im-aviso { color: var(--peligro); font-weight: 600; font-size: 14px; }
 
 /* ---------- Enviarle al cliente: la imagen y su impresión ---------- */
-.ev-opciones .chips { flex-wrap: wrap; }
 .ev-opciones .chip { flex: 1 1 30%; }
 .ev-img { flex-shrink: 0; width: 100%; height: auto; border: 1px solid var(--borde); border-radius: var(--r-m); }
 .ev-img[hidden], .ev-foto:empty { display: none; }
@@ -219,14 +211,13 @@ html.letra-grande .banco-op { font-size: 16px; }
 .pasos__que { display: grid; grid-template-columns: 1fr 1fr; gap: var(--e-2); }
 .pasos__que .an-op { justify-content: center; min-height: 48px; padding: var(--e-2); text-align: center; }
 .pasos__van { flex: none; }
-@media (max-height: 640px) { .pasos__ejemplo { min-height: 0; padding: var(--e-3); } .pasos__recibo canvas { width: 150px; } }
-.pasos__total { font-size: var(--t-xl); margin-bottom: var(--e-2); }
+@media (max-height: 640px) { .pasos__ejemplo { order: 1; min-height: 0; padding: var(--e-3); } .pasos__recibo canvas { width: 150px; } }
 .pasos__recibo canvas { display: block; width: min(100%, 230px); height: auto; margin: 0 auto; border-radius: var(--r-s); }
 .pasos__aviso { display: flex; justify-content: space-between; gap: var(--e-3); padding: var(--e-4); border-radius: var(--r-m); background: var(--tricolor) top / 100% 3px no-repeat, var(--acero); box-shadow: var(--sombra-acero); color: #fff; }
 @media print {
   html, body { background: #fff !important; }
   *, *::before, *::after { box-shadow: none !important; }
-  .capital__total, .pasos__total, .bi-total .cifra { background: none; -webkit-text-fill-color: currentColor; }
+  .capital__total, .bi-total .cifra { background: none; -webkit-text-fill-color: currentColor; }
   .firma { display: none; }
   body.imprimiendo-recibo > *:not(.hoja__fondo) { display: none !important; }
   body.imprimiendo-recibo .hoja__fondo { position: static !important; background: none !important; display: block !important; padding: 0 !important; }
@@ -271,6 +262,7 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
   .bi-inicio .seccion-titulo { margin-top: 0; }
   /* Botones y buscadores sin estirarse de lado a lado. */
   .pantalla .btn--bloque, .pantalla .pila > .btn, .pantalla .vacia .btn { width: 100%; max-width: 420px; margin-inline: auto; }
+  [data-pantalla="inventario"] .pantalla .pila > .btn { margin-inline: 0; }
   [data-pantalla="inventario"] .pantalla .campo { max-width: 420px; }
 }
 
@@ -306,6 +298,39 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
 .im-fila details > div { padding: var(--e-2) 0; }
 .im-sinleer { overflow-wrap: anywhere; }
 .im-pie { position: sticky; bottom: calc(var(--firma-alto) + var(--seg-abajo)); z-index: 2; padding: var(--e-2) 0; background: var(--fondo); }
-.pasos__dibujo { display: flex; flex-direction: column; gap: var(--e-3); opacity: .55; }
+.pasos__dibujo { display: flex; flex-direction: column; gap: var(--e-3); opacity: .75; }
 .pasos__rotulo { font-size: 13px; font-weight: 700; color: var(--texto-2); text-transform: uppercase; }
 [data-verificacion]:empty { display: none; }
+
+/* ---- 5.2 ventas ---- */
+/* Si no caben los dos en un renglón, cada uno ocupa el suyo. */
+.ng-arriba { display: flex; flex-wrap: wrap; gap: var(--e-2); max-width: 480px; }
+.ng-arriba > * { flex: 1 1 auto; }
+.ng-dato--toca { display: block; min-height: 44px; margin: -5px; padding: 4px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--borde-boton); border-radius: var(--r-s); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); cursor: pointer; }
+.ng-dato--toca > .ng-dato__rotulo, .ng-dato--toca > .ng-dato__valor { display: block; }
+.ng-dato--toca:active { background: var(--tecla-2-baja); box-shadow: var(--sombra-oprimida); }
+.rc2-chips[hidden] { display: none; }
+
+/* ---- 5.2 inicio ---- */
+/* Tarjeta baja: el logo junto al nombre y el valor debajo, para que la lista de clientes quede más arriba. */
+.capital__fila:not(:last-child:nth-child(odd)), [data-pantalla="cuentas"] #vista .bento > .fila { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-content: center; align-items: center; min-height: 82px; padding: 8px 12px; }
+.capital__fila:not(:last-child:nth-child(odd)) .fila__avatar, [data-pantalla="cuentas"] .bento > .fila .fila__avatar { width: 32px; height: 32px; margin: 0; }
+.capital__fila:not(:last-child:nth-child(odd)) .capital__nombre, [data-pantalla="cuentas"] .bento > .fila .fila__cuerpo { margin: 0; }
+.capital__fila:not(:last-child:nth-child(odd)) .capital__valor, [data-pantalla="cuentas"] .bento > .fila .fila__der { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 599px) {
+  [data-pantalla="cuentas"] #vista .bento > .fila:last-child:nth-child(even) .fila__avatar { grid-row: span 2; }
+  [data-pantalla="cuentas"] #vista .bento > .fila:last-child:nth-child(even) .fila__der { grid-column: 2; }
+}
+/* Con letra grande o en el celular más angosto, el nombre del banco no se parte. */
+.capital__fila:not(:last-child:nth-child(odd)) .capital__nombre, [data-pantalla="cuentas"] .bento > .fila :is(.fila__titulo, .fila__sub) { font-size: min(var(--t-s), 11.5cqi); line-height: 1.25; }
+@media (max-width: 359px) {
+  .capital__fila:not(:last-child:nth-child(odd)), [data-pantalla="cuentas"] #vista .bento > .fila { column-gap: 5px; padding-inline: 8px; }
+  .capital__fila:not(:last-child:nth-child(odd)) .fila__avatar, [data-pantalla="cuentas"] .bento > .fila .fila__avatar { width: 22px; height: 22px; font-size: 13px; }
+}
+.bi-cuantos { margin: 0; font-size: var(--t-s); color: var(--texto-2); }
+.bi-copia { flex-wrap: wrap; gap: var(--e-2); padding-block: var(--e-2); }
+.bi-copia span { flex: 1 1 12em; }
+#vista .bi-copia .btn { width: auto; flex: none; margin: 0 0 0 auto; }
+
+/* Con la letra del teléfono muy grande, una cifra enorme pasa a dos renglones en vez de ensanchar la pantalla. */
+.cifra--xl, .capital__total, .capital__valor, .bento > .fila .cifra { white-space: normal; overflow-wrap: anywhere; }

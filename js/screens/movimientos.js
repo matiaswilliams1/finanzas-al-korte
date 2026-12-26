@@ -1,8 +1,8 @@
 // «Movimientos»: todo lo que entró y salió, por mes y con buscador.
 import * as store from '../data/store.js';
 import { html, montar, $, boton, cifra, fila, listaVacia } from '../ui/ui.js';
-import { registrarPantalla } from '../ui/router.js';
-import { todosLosMovimientos, conDeuda, filtrarMovimientos, totalesMovimientos } from '../core/movimientos.js';
+import { registrarPantalla, alEntrar } from '../ui/router.js';
+import { todosLosMovimientos, filtrarMovimientos, totalesMovimientos } from '../core/movimientos.js';
 import { formatoPesos } from '../core/dinero.js';
 import { hoy, sumarDias, diaSemana, formatoCorto, NOMBRES_DIAS, MESES_CORTOS } from '../core/fechas.js';
 import { pintar, abrirOrigen, sinDibujos } from './cuentas.js';
@@ -13,9 +13,7 @@ const filtro = { mes: null, texto: '' };
 let limite = PASO;
 
 // Al entrar desde otra pantalla se quitan los filtros; al volver de algo abierto desde la lista, se conservan.
-const DETALLE = /#\/(prestamo|producto|cliente)\?/;
-globalThis.addEventListener?.('hashchange', ({ oldURL, newURL }) => {
-  if (!newURL.includes('#/movimientos') || oldURL.includes('#/movimientos') || DETALLE.test(oldURL)) return;
+alEntrar('movimientos', /#\/(prestamo|producto|cliente)\?/, () => {
   Object.assign(filtro, { mes: null, texto: '' });
   limite = PASO;
 });
@@ -46,7 +44,7 @@ function filaMov(m) {
   });
 }
 
-function resultados(datos, todos, mes, hoyF) {
+function resultados(todos, mes, hoyF) {
   const lista = filtrarMovimientos(todos, { clase: 'todo', texto: filtro.texto, mes });
   if (!todos.length) return listaVacia({ titulo: 'Lo que anotes aparecerá aquí' });
   if (!lista.length) {
@@ -59,7 +57,7 @@ function resultados(datos, todos, mes, hoyF) {
   }
   const t = totalesMovimientos(lista);
   const dias = new Map();
-  for (const m of conDeuda(datos, lista.slice(0, limite), hoyF)) {
+  for (const m of lista.slice(0, limite)) {
     if (!dias.has(m.fecha)) dias.set(m.fecha, []);
     dias.get(m.fecha).push(m);
   }
@@ -81,7 +79,7 @@ function render(cont) {
   const mes = filtro.mes ?? hoyF.slice(0, 7);
   const meses = [...new Set([hoyF.slice(0, 7), ...todos.map((m) => m.fecha.slice(0, 7))])].filter(Boolean).sort().reverse();
   // Solo cambia la lista: el buscador conserva el foco.
-  const repintarLista = () => montar($('[data-resultados]', cont), resultados(d, todos, filtro.mes ?? hoyF.slice(0, 7), hoyF));
+  const repintarLista = () => montar($('[data-resultados]', cont), resultados(todos, filtro.mes ?? hoyF.slice(0, 7), hoyF));
   const cambiar = (cambios) => {
     Object.assign(filtro, cambios);
     limite = PASO;
@@ -102,7 +100,7 @@ function render(cont) {
           </select>
         </label>
       </div>
-      <div class="pila pila--grande" data-resultados>${resultados(d, todos, mes, hoyF)}</div>
+      <div class="pila pila--grande" data-resultados>${resultados(todos, mes, hoyF)}</div>
     </div>`, {
     'todos-los-meses': () => cambiar({ mes: '' }),
     mas: () => { limite += PASO; repintarLista(); },
