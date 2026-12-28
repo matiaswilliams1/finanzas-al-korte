@@ -7,10 +7,10 @@ import { estadoPrestamo, cronograma } from './prestamos.js';
 import { loQueDebe, quienMeDebe } from './clientes.js';
 import { movsDeVenta, PLURAL } from './mensajes.js';
 import { formatoPesos } from './dinero.js';
-import { formatoFecha } from './fechas.js';
+import { formatoFecha, enFrase } from './fechas.js';
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
-export const horaDe = (iso) => new Date(iso).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+export const horaDe = (iso) => new Date(iso).toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' });
 const suma = (l) => l.reduce((s, x) => s + (x.valor || 0), 0);
 const reciente = (a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')) || String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
 const conValor = (l) => l.filter((x) => x.valor);
@@ -108,10 +108,10 @@ export function recibo(datos, ref, hoy) {
     // Si pagó más de lo que debía, lo anterior es lo que de verdad debía. El recargo de ese mismo día se cuenta después del abono.
     const antes = Math.min(debia({ ...ese, pagos: ese.pagos.filter((g) => g.id !== pago.id) }), quedo + pago.valor);
     return {
-      ...base, titulo: ref.titulo || (quedo ? 'Abono recibido' : 'Deuda pagada'), fecha: pago.fecha, rotulo: p.importado ? 'Por la deuda anterior' : `Por ${venta ? 'la compra' : 'el préstamo'} del ${formatoFecha(p.fechaInicio, hoy)}`,
+      ...base, titulo: ref.titulo || (quedo ? 'Abono recibido' : 'Deuda pagada'), fecha: pago.fecha, rotulo: p.importado ? 'Por la deuda anterior' : `Por ${venta ? 'la compra' : 'el préstamo'} ${enFrase(p.fechaInicio, hoy, { de: true })}`,
       cosas: cosasDe(datos, p).map((x) => ({ ...x, detalle: x.detalle || formatoPesos(x.valor), valor: null })), // aquí el valor no suma: ya está en el saldo anterior
       cuentas: conValor([{ texto: 'Saldo anterior', valor: antes }, { texto: `Abono${enCuenta(datos, pago.cuentaId)}`, valor: -pago.valor }, { texto: 'Pagado de más', valor: quedo + pago.valor - antes }]),
-      total: igual ? saldo : { texto: `Saldo al ${formatoFecha(pago.fecha, hoy)}`, valor: quedo }, nota: igual ? '' : `Saldo de hoy: ${formatoPesos(total)}`,
+      total: igual ? saldo : { texto: pago.fecha === hoy ? 'Saldo tras ese abono' : `Saldo al ${formatoFecha(pago.fecha, hoy)}`, valor: quedo }, nota: igual ? '' : `Saldo de hoy: ${formatoPesos(total)}`,
       ...(igual ? plan(datos, clienteId, hoy, total) : { proximos: [], termina: null }),
     };
   }
@@ -145,7 +145,7 @@ export function recibo(datos, ref, hoy) {
       const nombres = suyo.map((x) => x.nombre);
       return {
         ...(suyo.find((x) => x.fotoId) || suyo[0]), valor: d.totalDevolver, nombre: nombres.length > 2 ? `${nombres[0]}, ${nombres[1]} y ${nombres.length - 2} más` : nombres.join(' y '),
-        detalle: `${d.importado ? 'Saldo al ' : ''}${formatoFecha(d.fechaInicio, hoy)}${i.diasAtraso > 0 ? ` · atrasado ${i.diasAtraso} día${i.diasAtraso === 1 ? '' : 's'}` : ''}`,
+        detalle: `${d.importado ? `Saldo ${enFrase(d.fechaInicio, hoy, { de: true })}` : formatoFecha(d.fechaInicio, hoy)}${i.diasAtraso > 0 ? ` · atrasado ${i.diasAtraso} día${i.diasAtraso === 1 ? '' : 's'}` : ''}`,
       };
     }),
     cuentas: cambios(deudas), total: saldo, nota: total ? '' : 'No tiene saldos pendientes',

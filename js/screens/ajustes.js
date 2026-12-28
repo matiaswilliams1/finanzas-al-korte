@@ -11,14 +11,14 @@ import * as store from '../data/store.js';
 import * as auth from '../data/auth.js';
 import * as sync from '../data/sync.js';
 import { OFICIOS, modulosDe, oficioDe } from '../data/esquema.js';
-import { hoy, formatoFecha } from '../core/fechas.js';
+import { hoy, enFrase } from '../core/fechas.js';
 import { generarICS, horasDeAviso } from '../core/ics.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { pedir, enBase64 } from '../ui/nativo.js';
 import { guardarCopia, recuperar } from './copia.js';
 import { cambiarPin, sacarPin, pintarSeguridad } from './candado.js';
 
-const VERSION_APP = '5.8'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '5.9'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => modo() === 'google';
 
 function ultimaVez() {
@@ -26,7 +26,7 @@ function ultimaVez() {
   if (!iso) return 'Todavía no se ha guardado en Google.';
   const t = new Date(iso);
   const hora = t.toLocaleTimeString('es-CO', { timeZone: 'America/Bogota', hour: 'numeric', minute: '2-digit' });
-  return `Última vez que se guardó en Google: ${hoy(t) === hoy() ? 'hoy' : formatoFecha(hoy(t))}, ${hora}`;
+  return `Última vez que se guardó en Google: ${enFrase(hoy(t))}, ${hora}`;
 }
 
 async function entrarConGoogle(el) {

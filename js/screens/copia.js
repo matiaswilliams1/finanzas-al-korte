@@ -11,7 +11,7 @@ import { ir } from '../ui/router.js';
 import { html, montar, delegar, boton, abrirHoja, toast, $, recargar, confirmar } from '../ui/ui.js';
 import { descargarArchivo } from '../ui/descargar.js';
 import { pedir } from '../ui/nativo.js';
-import { diasEntre, formatoFecha, hoy } from '../core/fechas.js';
+import { diasEntre, enFrase, hoy } from '../core/fechas.js';
 import { FECHA_FABRICA } from '../data/esquema.js';
 
 /** Guarda la copia en un archivo. `false` si la persona lo canceló: quien la pidió no debe borrar nada. */
@@ -34,7 +34,7 @@ export function queTrae(copia, hoyF = hoy()) {
   ].filter(([n]) => n).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`);
   const cosas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}` : partes[0];
   const t = new Date(copia.actualizado || NaN);
-  return `Copia${Number.isNaN(t.getTime()) ? '' : ` del ${formatoFecha(hoy(t), hoyF)}`}${cosas ? `: ${cosas}` : ''}`;
+  return `Copia${Number.isNaN(t.getTime()) ? '' : ` ${enFrase(hoy(t), hoyF, { de: true })}`}${cosas ? `: ${cosas}` : ''}`;
 }
 
 // La copia trae algo que aquí se borró o cambió: se pregunta, y «volver» se confirma en la misma ventana.

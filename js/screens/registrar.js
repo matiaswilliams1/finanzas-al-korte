@@ -12,7 +12,7 @@ import { formatoPesos, revisarPesos } from '../core/dinero.js';
 import { ultimosUsados, cambiosDeSaldo, categoriaPorDefecto, categoriaEscrita, cuentasDeDiario } from '../core/anotar.js';
 import { saldoCuenta } from '../core/capital.js';
 import { elegirCuenta } from '../ui/saldo.js';
-import { esFechaValida, hoy, formatoFecha } from '../core/fechas.js';
+import { esFechaValida, hoy, formatoFecha, enFrase } from '../core/fechas.js';
 import { estadoPrestamo } from '../core/prestamos.js';
 import { normalizarNombre } from '../core/nota.js';
 import { hojaForm, alEnviar, opcionesCuentas, asegurarCuenta, iniciales, campoCuenta, ponerCuenta } from './cuentas.js';
@@ -32,7 +32,7 @@ async function preguntarYaEnSaldo(cuentaId, fecha) {
   let r = null;
   const { cerrada } = abrirHoja({
     titulo: '¿Esta plata ya estaba contada en el saldo que escribiste?',
-    contenido: html`<p class="texto-2">La fecha es ${formatoFecha(fecha)}, antes de que crearas «${c.nombre}». Si ya estaba contada, el saldo de hoy no cambia.</p>
+    contenido: html`<p class="texto-2">La fecha es ${formatoFecha(fecha).toLowerCase()}, antes de que crearas «${c.nombre}». Si ya estaba contada, el saldo de hoy no cambia.</p>
       <div class="hoja__pie">${boton('No', { variante: 'secundario', attrs: { 'data-r': 'no' } })}${boton('Sí', { attrs: { 'data-r': 'si' } })}</div>`,
     alAbrir: (el, cerrar) => delegar(el, 'click', '[data-r]', (ev, b) => { r = b.dataset.r === 'si'; cerrar(); }),
   });
@@ -249,7 +249,7 @@ export async function abrirCobro(clienteId) {
       ? html`<div class="lista">${f.map(({ p, est, cli }) => fila({
         titulo: cli?.nombre || 'Cliente',
         // Con varias deudas, la fecha dice cuál es cuál.
-        subtitulo: (veces(p.clienteId) > 1 ? `Del ${formatoFecha(p.fechaInicio)} · ` : '') + (est.diasAtraso > 0 ? `${est.diasAtraso} día${est.diasAtraso === 1 ? '' : 's'} de atraso` : est.vencido > 0 ? 'No abonó hoy' : est.cuotaHoy?.faltante > 0 ? 'Le toca hoy' : 'Al día'),
+        subtitulo: (veces(p.clienteId) > 1 ? `${enFrase(p.fechaInicio, hoyF, { de: true }).replace('d', 'D')} · ` : '') + (est.diasAtraso > 0 ? `${est.diasAtraso} día${est.diasAtraso === 1 ? '' : 's'} de atraso` : est.vencido > 0 ? 'No abonó hoy' : est.cuotaHoy?.faltante > 0 ? 'Le toca hoy' : 'Al día'),
         derecha: cifra(est.saldo, { tam: 's' }),
         avatar: iniciales(cli?.nombre),
         attrs: { 'data-accion': 'elegir', 'data-id': p.id },

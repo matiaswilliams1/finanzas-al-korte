@@ -5,7 +5,7 @@
 // Se entiende sola: hay celulares que envían la imagen sin el mensaje.
 import { formatoPesos } from '../core/dinero.js';
 import { ACTIVO, nombreActivo, logoActivo } from '../core/perfiles.js';
-import { formatoCorto } from '../core/fechas.js';
+import { formatoCorto, formatoFecha, hoy } from '../core/fechas.js';
 
 const ANCHO = 1080, M = 64, DER = ANCHO - M;
 const NEGRO = '#0B0C0E', PLATA = '#C4C9D1', TEXTO = '#15171B', GRIS = '#565C67', LINEA = '#E0E3E8', AZUL = '#1B57BE', ROJO = '#B91C2E';
@@ -69,7 +69,7 @@ export async function pintarRecibo(r, urlDe, entregaId = null) {
     }
     else if (ACTIVO) decir(nombreActivo(), M, 128, { tam: 60, peso: 800, color: '#fff', max: 500 });
     decir(r.titulo, DER, 104, { tam: 54, peso: 700, color: '#fff', max: 520, der: true });
-    decir(conAnio(r.fecha), DER, 156, { tam: 36, color: PLATA, der: true, max: 520 });
+    decir(r.fecha === hoy() ? `Hoy, ${conAnio(r.fecha)}` : conAnio(r.fecha), DER, 156, { tam: 36, color: PLATA, der: true, max: 520 });
     // La rayita roja, blanca y azul del logo, con cortes secos.
     [['#D32338', 0], ['#fff', 0.4], ['#2B6FE0', 0.6]].forEach(([color, desde]) => {
       const de = desde ? ANCHO * desde : -20;
@@ -139,13 +139,13 @@ export async function pintarRecibo(r, urlDe, entregaId = null) {
       filas.forEach((f, i) => { if (i) raya(y + 22); y += i ? 76 : 58; pintarFila(f); });
     };
     lista('Próximos pagos', r.proximos, (f) => {
-      decir(f.fecha ? formatoCorto(f.fecha) : 'Atrasado', M, y, { max: 180, ...(f.fecha ? {} : { peso: 700, color: ROJO }) });
+      decir(f.fecha ? formatoFecha(f.fecha) : 'Atrasado', M, y, { max: 200, ...(f.fecha ? {} : { peso: 700, color: ROJO }) });
       decir(formatoPesos(f.valor), M + 210, y, { tam: 40, peso: 600, max: 320 });
       decir(`queda en ${formatoPesos(f.queda)}`, DER, y, { color: GRIS, der: true, max: 400 });
     });
-    if (r.termina) decir(`Último pago: ${conAnio(r.termina)}`, M, y += 62, { color: GRIS });
+    if (r.termina) decir(`Último pago: ${formatoFecha(r.termina)}`, M, y += 62, { color: GRIS });
     lista('Últimos abonos', r.abonos, (f) => {
-      decir(`${conAnio(f.fecha).replace(` ${r.fecha.slice(0, 4)}`, '')}${f.texto ? ` · ${f.texto}` : ''}`, M, y, { max: 560 });
+      decir(`${formatoFecha(f.fecha)}${f.texto ? ` · ${f.texto}` : ''}`, M, y, { max: 560 });
       decir(formatoPesos(f.valor), DER, y, { tam: 40, peso: 600, color: AZUL, der: true, max: 360 });
     });
     if (entrega) { // completa, sin recortar: es la prueba de la entrega

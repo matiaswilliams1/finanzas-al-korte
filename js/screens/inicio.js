@@ -8,7 +8,7 @@ import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido 
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
 import { estadoGuia, modulosEfectivos, prestaPlata } from '../data/esquema.js';
-import { hoy, formatoCorto } from '../core/fechas.js';
+import { hoy, enFrase } from '../core/fechas.js';
 import { formatoPesos as $p } from '../core/dinero.js';
 import { capitalTotal, saldosCuentas, unaVez } from '../core/capital.js';
 import { quienMeDebe, clientesEnRuta, ordenarPorRuta, enlaceMapa } from '../core/clientes.js';
@@ -88,7 +88,7 @@ export function lineaCliente(datos, persona, hoyF, cobro = cobroDeHoy(datos, per
   if (cobro.valor > 0) return [antes, antes ? `faltan ${$p(cobro.valor)}` : `Le toca hoy · ${$p(cobro.valor)}`];
   const prox = persona.items.map((i) => i.fecha).filter((f) => f && f >= hoyF).sort()[0];
   if (!prox) return [antes, antes ? '' : 'Al día'];
-  return [antes, `${antes ? '' : 'Al día · '}paga el ${formatoCorto(prox)}`];
+  return [antes, `${antes ? '' : 'Al día · '}paga ${enFrase(prox, hoyF)}`];
 }
 
 // Cómo va el día, en una frase. `cobros`: lo que falta cobrarle hoy a cada persona.

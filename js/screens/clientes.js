@@ -8,7 +8,7 @@ import * as store from '../data/store.js';
 import { html, delegar, $, toast, abrirHoja, confirmar, mostrarErrores, boton, cifra, fila, campoTexto, campoArea, segmentado, etiqueta } from '../ui/ui.js';
 import { registrarPantalla, salir } from '../ui/router.js';
 import { formatoPesos } from '../core/dinero.js';
-import { hoy, formatoCorto, formatoFecha } from '../core/fechas.js';
+import { hoy, formatoFecha, enFrase } from '../core/fechas.js';
 import { estadoPrestamo, lineaCuentaAbierta } from '../core/prestamos.js';
 import { porDevolver } from '../core/inventario.js';
 import { mensajesDelCliente } from '../core/mensajes.js';
@@ -19,7 +19,7 @@ import {
 import { promesaVigente, textoPromesa } from '../core/promesa.js';
 import { normalizarNombre } from '../core/nota.js';
 import { abrirEnviar } from './enviar.js';
-import { nombreSaludo } from '../core/clientes.js';
+import { saludar } from '../core/clientes.js';
 import { pausa } from './cuentas.js';
 import { horaDe } from '../core/recibo.js';
 import { comprimirImagen } from './fotos.js';
@@ -95,7 +95,7 @@ function renderCliente(cont, { id } = {}) {
           ${promesa ? html`<div class="${promesa.estado === 'incumplida' ? 'cb-rojo' : 'negrita'}">${textoPromesa(promesa, hoyF)}</div>` : ''}</div>
         ${total > 0 ? html`<dl class="bi-datos">
           <div><dt>Cuotas que debe</dt><dd class="${cuotas ? 'cb-rojo' : ''}">${cuotas ? `${cuotas} · ${formatoPesos(valor)}` : 'Ninguna, está al día'}</dd></div>
-          <div><dt>Próximo pago</dt><dd>${proximo ? `${proximo.fecha === hoyF ? 'Hoy' : formatoCorto(proximo.fecha)} · ${formatoPesos(proximo.valor)}` : 'Sin fecha'}</dd></div>
+          <div><dt>Próximo pago</dt><dd>${proximo ? `${formatoFecha(proximo.fecha, hoyF)} · ${formatoPesos(proximo.valor)}` : 'Sin fecha'}</dd></div>
         </dl>` : ''}
         ${total > 0 ? boton('Abonó', { bloque: true, attrs: { 'data-accion': 'abono' } }) : botonNuevo({ bloque: true })}
         ${boton('Escribirle por WhatsApp', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'escribir' } })}
@@ -131,7 +131,7 @@ function renderCliente(cont, { id } = {}) {
     </div>`, {
     abono: () => abrirAbono(id),
     pago: (el) => abrirPagar(el.dataset.prestamo, { pagoId: el.dataset.id }),
-    escribir: () => abrirEnviar(c.id, mensajesDelCliente(store.datos(), c.id, hoyF)),
+    escribir: () => abrirEnviar(c.id, () => mensajesDelCliente(store.datos(), c.id, hoy())),
     editar: () => abrirFormCliente({ id }),
     prestamo: () => abrirFormPrestamo({ clienteId: id }),
     venta: async () => (await import('./inventario.js')).abrirVenta({ clienteId: id }),
@@ -198,8 +198,8 @@ export async function verFoto(fotoId) {
       delegar(el, 'click', '[data-accion="enviar-prueba"]', async () => {
         cerrar();
         await pausa();
-        abrirEnviar(f.clienteId, [{ clave: 'entrega', titulo: 'Prueba de entrega', ref: { entrega: f.id },
-          texto: `Hola${c ? ` ${nombreSaludo(c.nombre, c.trato)}` : ''}, esta es la prueba de la entrega del ${formatoCorto(f.fecha)} a las ${horaDe(f.createdAt)}` }]);
+        abrirEnviar(f.clienteId, () => [{ clave: 'entrega', titulo: 'Prueba de entrega', ref: { entrega: f.id },
+          texto: `${saludar(c?.nombre, c?.trato)}, esta es la prueba de la entrega ${enFrase(f.fecha, hoy(), { de: true, largo: true })} a las ${horaDe(f.createdAt)}` }]);
       });
       delegar(el, 'click', '[data-accion="eliminar-foto"]', async () => {
         if (await confirmar({ titulo: 'Borrar foto', mensaje: '¿Borrar esta foto?', aceptar: 'Borrar', peligro: true })) {

@@ -15,10 +15,12 @@ import { guardarFotoProducto, comprimirImagen } from './fotos.js';
 const aBlob = (lienzo, tipo) => new Promise((ok, mal) => lienzo.toBlob((b) => (b ? ok(b) : mal(new Error('Sin imagen'))), tipo, 0.92));
 const sinTildes = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-/** `mensajes` = [{ clave, titulo, texto, ref }]. */
-export function abrirEnviar(clienteId, mensajes) {
+/** `armar()` da los mensajes [{ clave, titulo, texto, ref }]. Se vuelve a llamar al enviar: el saludo, «hoy» y «mañana» son los del envío. */
+export function abrirEnviar(clienteId, armar) {
+  const mensajes = armar();
   const c = clienteId ? store.obtener('clientes', clienteId) : null;
   let m = mensajes[0];
+  const texto = () => { try { return armar().find((x) => x.clave === m.clave)?.texto ?? m.texto; } catch { return m.texto; } };
   let turno = 0; // solo pinta la última opción que se escogió
   let url = ''; let listo = null; // { archivo, png, compartir }
   let entrega = null; // id de la foto tomada al entregar
@@ -66,7 +68,7 @@ export function abrirEnviar(clienteId, mensajes) {
       };
       $('[data-texto]', el).addEventListener('click', (ev) => {
         if (!tomarCelular()) { ev.preventDefault(); return; }
-        ev.currentTarget.href = enlaceWhatsAppLibre(telefono, m.texto);
+        ev.currentTarget.href = enlaceWhatsAppLibre(telefono, texto());
       });
 
       async function mostrar() {
@@ -75,7 +77,7 @@ export function abrirEnviar(clienteId, mensajes) {
         img.hidden = true; img.removeAttribute('src'); falta.replaceChildren();
         imprimir.hidden = true; principal.disabled = true; armando.hidden = false; armando.textContent = 'Armando la imagen…';
         rotulo(enAndroid || (tactil && !!navigator.canShare));
-        $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, m.texto);
+        $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, texto());
         try {
           const r = recibo(store.datos(), m.ref, hoy());
           const lienzo = await pintarRecibo(r, store.urlFoto, m.ref.entrega || entrega);
@@ -86,7 +88,7 @@ export function abrirEnviar(clienteId, mensajes) {
           if (mio !== turno) return;
           listo = { archivo, png, compartir };
           url = URL.createObjectURL(jpg);
-          img.src = url; img.alt = m.texto; img.hidden = false; armando.hidden = true;
+          img.src = url; img.alt = texto(); img.hidden = false; armando.hidden = true;
           rotulo(compartir); principal.disabled = false; imprimir.hidden = m.clave !== 'cuenta';
           const sinFoto = r.cosas.find((x) => x.productoId && !x.fotoId);
           if (sinFoto) montar(falta, html`<label class="btn btn--secundario btn--chico ng-subir">Ponerle foto a ${sinFoto.nombre}<input type="file" accept="image/*" data-producto="${sinFoto.productoId}" aria-label="Foto de ${sinFoto.nombre}"></label>`);
@@ -131,11 +133,11 @@ export function abrirEnviar(clienteId, mensajes) {
         principal.disabled = true;
         try {
           if (compartir) {
-            if (enAndroid) await pedir('compartir', { nombre: archivo.name, tipo: archivo.type, base64: await enBase64(archivo), texto: m.texto, telefono: telefono || '' });
-            else await navigator.share({ files: [archivo], text: m.texto }); // sin esperas antes: el navegador exige el toque
+            if (enAndroid) await pedir('compartir', { nombre: archivo.name, tipo: archivo.type, base64: await enBase64(archivo), texto: texto(), telefono: telefono || '' });
+            else await navigator.share({ files: [archivo], text: texto() }); // sin esperas antes: el navegador exige el toque
             cerrar();
           } else {
-            const chat = enlaceWhatsAppLibre(telefono, m.texto);
+            const chat = enlaceWhatsAppLibre(telefono, texto());
             try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })]); }
             catch { bajar('No se pudo copiar'); }
             window.open(chat, '_blank', 'noopener');

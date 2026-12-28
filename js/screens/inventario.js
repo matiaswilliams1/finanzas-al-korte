@@ -824,8 +824,8 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
       else texto = '¡Venta a cuotas anotada! Quedó en tu cartera';
       texto += avisoQuedan(ls.map((l) => store.obtener('productos', l.producto.id)), store.datos().movInventario);
       const ref = venta.prestamo ? { prestamoId: venta.prestamo.id } : { movIds: venta.movs.map((x) => x.id) };
-      const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
-      const enlace = { texto: venta.prestamo ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, mensajes) };
+      const armar = () => [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
+      const enlace = { texto: venta.prestamo ? 'Agradecer por WhatsApp' : 'Enviar recibo por WhatsApp', alTocar: () => abrirEnviar(clienteId || null, armar) };
       avisoConDeshacer(texto, deshacer, 'ok', enlace, 'moneda');
       cerrar(venta.movs[0].id);
     });
@@ -896,8 +896,8 @@ async function abrirEditarVenta(id) {
 
     $('[data-recibo]', form).addEventListener('click', async () => {
       const ref = { movIds: grupoDeVenta(editado).map((x) => x.id) };
-      const mensajes = [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
-      cerrar(null); await pausa(); abrirEnviar(editado.clienteId || null, mensajes);
+      const armar = () => [{ clave: 'compra', titulo: 'Su compra', texto: avisoCompra(store.datos(), ref, hoy()), ref }];
+      cerrar(null); await pausa(); abrirEnviar(editado.clienteId || null, armar);
     });
     $('[data-devolvio]', form)?.addEventListener('click', async () => { cerrar(null); await pausa(); abrirDevolucion(id); });
     $('[data-eliminar]', form).addEventListener('click', async () => {

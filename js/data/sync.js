@@ -8,6 +8,7 @@ import * as store from './store.js';
 import * as auth from './auth.js';
 import * as drive from './drive.js';
 import { SUF, modo } from '../core/perfiles.js';
+import { hoy } from '../core/fechas.js';
 
 let est = { tipo: 'local', pendientes: 0, ultima: null, mensaje: 'Solo en este aparato' };
 const oyentes = new Set();
@@ -80,7 +81,7 @@ async function flujo(token) {
       } catch (e) {
         if (!(e instanceof SyntaxError) && e.message !== 'Documento inválido') throw e;
         // El archivo de Drive está roto: se aparta (no se borra) y se crea uno nuevo con lo del celular o computador.
-        await drive.renombrarArchivo(token, archivo.id, `finanzas-al-korte-datos-danado-${new Date().toISOString().slice(0, 10)}.json`);
+        await drive.renombrarArchivo(token, archivo.id, `finanzas-al-korte-datos-danado-${hoy()}.json`);
         archivo = await crear(carpetaId);
         version = archivo.version;
         unido = 'recreado';

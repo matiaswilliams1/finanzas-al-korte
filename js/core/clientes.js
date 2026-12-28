@@ -4,7 +4,7 @@
 // Todo lo que debe un cliente: préstamos y ventas a crédito. Puro, sin pantalla.
 import { estadoPrestamo, pagoSugerido, cuotasQueDebe } from './prestamos.js';
 import { formatoPesos } from './dinero.js';
-import { formatoCorto, formatoFecha, diasEntre } from './fechas.js';
+import { formatoFecha, enFrase, saludo, diasEntre, hoy as hoyDe } from './fechas.js';
 import { normalizarNombre } from './nota.js';
 import { promesaVigente } from './promesa.js';
 
@@ -23,6 +23,9 @@ export function nombreSaludo(nombre, trato = '') {
   if (trato === 'don' || trato === 'dona') return `${trato === 'don' ? 'Don' : 'Doña'} ${a}`.trim();
   return b && TITULOS.includes(sinTildes(a.replace(/\.$/, ''))) ? `${a} ${b}` : a;
 }
+
+/** «Buenas tardes, Ana». La hora es la de cuando se arma, y screens/enviar.js lo vuelve a armar al tocar: la del envío. */
+export const saludar = (nombre, trato = '') => [saludo(), nombreSaludo(nombre, trato)].filter(Boolean).join(', ');
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
 const suma = (l, k) => l.reduce((s, x) => s + x[k], 0);
@@ -96,48 +99,49 @@ const conRecargo = (recargo) => (recargo > 0 ? `, incluido el recargo de ${forma
 // Con trato (Don/Doña) se habla de usted; sin trato, de tú. `cuota` = todo lo que toca pagar ahora, con recargo.
 export function textoRecordatorio({ nombre, trato = '', cuota, saldo, fecha, hoy: hoyF, cuotas = 1, recargo = 0 }) {
   const u = !!trato, atrasado = !!fecha && !!hoyF && fecha < hoyF;
-  const cuando = !fecha || !hoyF || fecha === hoyF ? ' de hoy' : atrasado ? `, atrasado desde el ${formatoFecha(fecha, hoyF)}` : ` que vence el ${formatoCorto(fecha)}`;
+  const cuando = !fecha || !hoyF || fecha === hoyF ? ' de hoy' : atrasado ? `, atrasado desde ${enFrase(fecha, hoyF, { largo: true })}` : ` que vence ${enFrase(fecha, hoyF, { largo: true })}`;
   const que = recargo > 0 && recargo >= cuota ? `${u ? 'su' : 'tu'} recargo pendiente de ${formatoPesos(recargo)}`
-    : cuotas > 1 ? `que ${u ? 'debe' : 'debes'} ${cuotas} cuotas por ${formatoPesos(cuota)}${conRecargo(recargo)}${atrasado ? `. La más atrasada es del ${formatoFecha(fecha, hoyF)}` : ''}`
+    : cuotas > 1 ? `que ${u ? 'debe' : 'debes'} ${cuotas} cuotas por ${formatoPesos(cuota)}${conRecargo(recargo)}${atrasado ? `. La más atrasada es ${enFrase(fecha, hoyF, { de: true, largo: true })}` : ''}`
       : `${u ? 'su' : 'tu'} pago de ${formatoPesos(cuota)}${cuando}${conRecargo(recargo)}`;
-  return `Hola ${nombreSaludo(nombre, trato)}, ${u ? 'le' : 'te'} recuerdo ${que}. Saldo pendiente: ${formatoPesos(saldo)}. ¡Gracias!`;
+  return `${saludar(nombre, trato)}, ${u ? 'le' : 'te'} recuerdo ${que}. Saldo pendiente: ${formatoPesos(saldo)}. ¡Gracias!`;
 }
 
 /** Cobro de un préstamo, una venta o un fiado. Sin cuotas no se inventa fecha: se cobra el saldo y se nombra la acordada, si la hay. */
 function textoCobroPrestamo(p, est, { nombre, trato = '', hoy }) {
   const u = !!trato;
   if (p.fiado || p.abierto) {
-    const acordado = p.fechaCobro ? ` ${u ? 'Quedó' : 'Quedaste'} de pagar el ${formatoCorto(p.fechaCobro)}.` : '';
-    return `Hola ${nombreSaludo(nombre, trato)}, ${u ? 'le recuerdo su' : 'te recuerdo tu'} ${p.fiado ? 'fiado' : 'saldo'} pendiente: ${formatoPesos(est.saldo)}.${acordado} ¡Gracias!`;
+    const acordado = p.fechaCobro ? ` ${u ? 'Quedó' : 'Quedaste'} de pagar ${enFrase(p.fechaCobro, hoy, { largo: true })}.` : '';
+    return `${saludar(nombre, trato)}, ${u ? 'le recuerdo su' : 'te recuerdo tu'} ${p.fiado ? 'fiado' : 'saldo'} pendiente: ${formatoPesos(est.saldo)}.${acordado} ¡Gracias!`;
   }
   return textoRecordatorio({ nombre, trato, cuota: pagoSugerido(p, est), saldo: est.saldo, fecha: fechaDeCobro(est, hoy), hoy, cuotas: cuotasQueDebe(est), recargo: est.moraPendiente || 0 });
 }
 
 /** Recibo de un abono. `resta` = lo que falta de esa deuda; `total` = todo lo que debe la persona; `est` = estado del préstamo ya con ese abono. */
-export function textoAbono({ nombre, trato = '', valor, resta, total = resta, est = null }) {
+export function textoAbono({ nombre, trato = '', valor, resta, total = resta, est = null, hoy: hoyF = hoyDe() }) {
   const u = !!trato;
-  const L = [`Hola ${nombreSaludo(nombre, trato)}, ${u ? 'su' : 'tu'} abono de ${formatoPesos(valor)} fue recibido.`];
-  if (resta > 0) L.push(`${u ? 'Le' : 'Te'} resta${resta === 1 ? '' : 'n'} ${formatoPesos(resta)}${cuotasTexto(est)}.`, ...proximoTexto(est, u));
+  const L = [`${saludar(nombre, trato)}, ${u ? 'su' : 'tu'} abono de ${formatoPesos(valor)} fue recibido.`];
+  if (resta > 0) L.push(`${u ? 'Le' : 'Te'} resta${resta === 1 ? '' : 'n'} ${formatoPesos(resta)}${cuotasTexto(est)}.`, ...proximoTexto(est, u, hoyF));
   else L.push(total > 0 ? 'Esa deuda quedó pagada.' : `Con esto ya no ${u ? 'debe' : 'debes'} nada.`);
   if (total > resta) L.push(`En total ${u ? 'debe' : 'debes'} ${formatoPesos(total)}.`);
   return `${L.join(' ')} ¡Gracias!`;
 }
 
 /** Aviso del día que no abonó. `debe` = lo de toda la persona (resumenDebe); sin él, lo de ese préstamo. */
-export function textoNoAbono({ nombre, trato = '', est, total = est.saldo, debe = { cuotas: cuotasQueDebe(est), valor: est.aCobrarHoy, recargo: est.moraPendiente || 0 } }) {
+export function textoNoAbono({ nombre, trato = '', est, total = est.saldo, debe = { cuotas: cuotasQueDebe(est), valor: est.aCobrarHoy, recargo: est.moraPendiente || 0 }, fecha, hoy: hoyF = hoyDe() }) {
   const u = !!trato;
   const n = debe.cuotas;
   const cuotas = n > 0 ? ` ${u ? 'Debe' : 'Debes'} ${n} cuota${n === 1 ? '' : 's'} por ${formatoPesos(debe.valor)}${conRecargo(debe.recargo)}.` : '';
-  return `Hola ${nombreSaludo(nombre, trato)}, hoy no recibimos ${u ? 'su' : 'tu'} abono.${cuotas} Saldo total: ${formatoPesos(total)}. ¡Gracias!`;
+  const dia = !fecha || fecha === hoyF ? 'hoy' : enFrase(fecha, hoyF, { largo: true }); // si se manda después, ya no fue «hoy»
+  return `${saludar(nombre, trato)}, ${dia} no recibimos ${u ? 'su' : 'tu'} abono.${cuotas} Saldo total: ${formatoPesos(total)}. ¡Gracias!`;
 }
 
 const conCuotas = (est) => (est?.cuotas?.length > 1 ? est : null);
 const cuotasTexto = (est) => (conCuotas(est) ? ` (${est.cuotasPendientes} cuota${est.cuotasPendientes === 1 ? '' : 's'})` : '');
-function proximoTexto(est, u) {
+function proximoTexto(est, u, hoyF) {
   if (!est) return [];
   if (est.cuotasVencidas > 0) return conCuotas(est) ? [`${u ? 'Tiene' : 'Tienes'} ${est.cuotasVencidas} cuota${est.cuotasVencidas === 1 ? '' : 's'} atrasada${est.cuotasVencidas === 1 ? '' : 's'}.`] : [];
   if (est.cuotaHoy?.faltante > 0) return [`Hoy ${u ? 'le' : 'te'} faltan ${formatoPesos(est.cuotaHoy.faltante)} de la cuota.`];
-  return est.proximaCuota?.fecha ? [`${u ? 'Su' : 'Tu'} próximo pago es el ${formatoCorto(est.proximaCuota.fecha)}, de ${formatoPesos(est.proximaCuota.faltante)}.`] : [];
+  return est.proximaCuota?.fecha ? [`${u ? 'Su' : 'Tu'} próximo pago es ${enFrase(est.proximaCuota.fecha, hoyF, { largo: true })}, de ${formatoPesos(est.proximaCuota.faltante)}.`] : [];
 }
 
 /** Fecha de la cuota que se cobra: la más vieja sin pagar, o la próxima. */
@@ -270,16 +274,16 @@ export function resumenDebe(datos, clienteId, hoyF) {
 /** Texto de WhatsApp para cobrar lo más urgente de una persona de quienMeDebe. */
 export function textoCobroPersona(persona, hoyF) {
   const it = persona.items[0];
-  const tr = persona.trato || ''; const u = !!tr; const saludo = nombreSaludo(persona.nombre, tr);
-  if (!it) return `Hola ${saludo}`;
+  const tr = persona.trato || ''; const u = !!tr; const hola = saludar(persona.nombre, tr);
+  if (!it) return hola;
   if (persona.items.length > 1) {
     const total = persona.total ?? suma(persona.items, 'saldo');
     const prox = persona.items.map((i) => i.fecha).filter((f) => f && f >= hoyF).sort()[0];
     // «$50.000 de tu préstamo», no «Préstamo por $50.000»: esa cifra es lo atrasado, no el valor del préstamo.
     const cosa = it.tipo === 'venta' ? (it.texto === 'Venta a crédito' ? 'compra' : `compra de ${it.texto}`) : it.tipo === 'fiado' ? 'fiado' : 'préstamo';
     const masAtrasado = it.diasAtraso > 0 && it.texto ? ` (lo más atrasado: ${formatoPesos(it.vencido || it.saldo)} de ${u ? 'su' : 'tu'} ${cosa}${conRecargo(it.recargo)})`
-      : prox && !persona.items.some((i) => i.diasAtraso > 0) ? ` (próximo pago ${prox === hoyF ? 'hoy' : `el ${formatoCorto(prox)}`})` : '';
-    return `Hola ${saludo}, ${u ? 'le recuerdo que su' : 'te recuerdo que tu'} saldo total es ${formatoPesos(total)}${masAtrasado}. ¡Gracias!`;
+      : prox && !persona.items.some((i) => i.diasAtraso > 0) ? ` (próximo pago ${enFrase(prox, hoyF, { largo: true })})` : '';
+    return `${hola}, ${u ? 'le recuerdo que su' : 'te recuerdo que tu'} saldo total es ${formatoPesos(total)}${masAtrasado}. ¡Gracias!`;
   }
   return it.aviso;
 }
@@ -312,7 +316,7 @@ export function textoEstadoCuenta(datos, clienteId, hoyF, { palabra } = {}) {
   const anio = String(hoyF).slice(0, 4);
   const pagos = historialCliente(datos, clienteId, { palabra }).filter((x) => (x.tipo === 'abono' || x.tipo === 'cobro') && x.fecha.startsWith(anio));
   const u = !!c?.trato;
-  const L = [`Hola, ${nombreSaludo(c?.nombre, c?.trato)}, este es ${u ? 'su' : 'tu'} estado de cuenta al ${formatoCorto(hoyF)}:`];
+  const L = [`${saludar(c?.nombre, c?.trato)}, este es ${u ? 'su' : 'tu'} estado de cuenta de hoy:`];
   if (p) {
     L.push(u ? 'Debe:' : 'Debes:');
     for (const i of p.items) L.push(lineaEstado(datos, i, hoyF, u));
@@ -320,7 +324,7 @@ export function textoEstadoCuenta(datos, clienteId, hoyF, { palabra } = {}) {
   } else L.push(`No ${u ? 'tiene' : 'tienes'} saldos pendientes.`);
   if (pagos.length) {
     L.push(`Pagos recibidos este año: ${formatoPesos(suma(pagos, 'valor'))}`);
-    for (const g of pagos.slice(0, 5)) L.push(`• ${formatoCorto(g.fecha)}: ${formatoPesos(g.valor)}`);
+    for (const g of pagos.slice(0, 5)) L.push(`• ${formatoFecha(g.fecha, hoyF, { largo: true })}: ${formatoPesos(g.valor)}`);
   }
   L.push('¡Gracias!');
   return L.join('\n');
@@ -335,7 +339,7 @@ function lineaEstado(datos, i, hoyF, u) {
   const est = estadoPrestamo(pr, datos.pagos || [], hoyF);
   const n = pr.abierto === true || pr.fiado === true ? 0 : cuotasQueDebe(est);
   const cuotas = n > 0 ? ` ${u ? 'Debe' : 'Debes'} ${n} cuota${plural(n)} (${formatoPesos(est.aCobrarHoy)}${conRecargo(est.moraPendiente)}).` : '';
-  const que = pr.importado ? 'Deuda anterior' : `${i.texto} del ${formatoFecha(pr.fechaInicio, hoyF)}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
+  const que = pr.importado ? 'Deuda anterior' : `${i.texto} ${enFrase(pr.fechaInicio, hoyF, { de: true, largo: true })}`; // venía de antes: ni esa fecha ni «abonaste $0» son ciertos
   const cambios = `${est.moraCausada > 0 ? `recargo por atraso ${formatoPesos(est.moraCausada)}, ` : ''}${est.descontado > 0 ? `descuento ${formatoPesos(est.descontado)}, ` : ''}`; // sin esto, lo que resta no se entendería
   return `• ${que}: ${pr.importado && !abonado ? '' : `${u ? 'abonó' : 'abonaste'} ${formatoPesos(abonado)}, `}${cambios}restan ${formatoPesos(i.saldo)}${venció}.${cuotas}`;
 }

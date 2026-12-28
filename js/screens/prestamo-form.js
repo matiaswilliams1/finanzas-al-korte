@@ -7,7 +7,7 @@ import {
   html, $, toast, celebrar, leerFormulario, boton, campoDinero, campoFecha, campoTexto, selector, segmentado, crudo, montarSiCambia, confirmar,
 } from '../ui/ui.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
-import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
+import { esFechaValida, formatoFecha, enFrase, hoy, sumarDias } from '../core/fechas.js';
 import {
   calcularTotal, calcularPorcentaje, calcularCuota, normalizarPrestamo, validarPrestamo,
   cronograma, fechaCierre, estadoPrestamo, renovar, recargoEscogido,
@@ -37,11 +37,11 @@ export function vezPasada(prestamos, clienteId) {
   return prestamos.filter((p) => p.clienteId === clienteId && !p.deleted && p.origen !== 'venta' && !p.fiado && !p.abierto && !p.importado && !p.arrastre && p.entregado > 0)
     .sort((a, b) => b.fechaInicio.localeCompare(a.fechaInicio) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0] || null;
 }
-const enlaceAviso = (p, hoyF) => {
-  const mensajes = [p.importado // venía de antes: no es un préstamo de hoy
-    ? { clave: 'cuenta', titulo: 'Estado de cuenta', texto: textoEstadoCuenta(store.datos(), p.clienteId, hoyF), ref: { clienteId: p.clienteId } }
-    : { clave: 'prestamo', titulo: 'Su préstamo', texto: avisoPrestamo(store.datos(), p.id, hoyF), ref: { prestamoId: p.id } }];
-  return { texto: 'Avisar por WhatsApp', alTocar: () => abrirEnviar(p.clienteId, mensajes) };
+const enlaceAviso = (p) => {
+  const armar = () => [p.importado // venía de antes: no es un préstamo de hoy
+    ? { clave: 'cuenta', titulo: 'Estado de cuenta', texto: textoEstadoCuenta(store.datos(), p.clienteId, hoy()), ref: { clienteId: p.clienteId } }
+    : { clave: 'prestamo', titulo: 'Su préstamo', texto: avisoPrestamo(store.datos(), p.id, hoy()), ref: { prestamoId: p.id } }];
+  return { texto: 'Avisar por WhatsApp', alTocar: () => abrirEnviar(p.clienteId, armar) };
 };
 
 export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe = null, yaPrestado = false, titulo = 'Nuevo préstamo' } = {}) {
@@ -215,14 +215,14 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
         const pct = calcularPorcentaje({ entregado: c.entregado, arrastre, totalDevolver: c.totalDevolver });
         const tasa = tasaReal(p);
         const tv = tasaVisible(p, tasa);
-        linea.textContent = `${c.numCuotas} cuota${c.numCuotas === 1 ? '' : 's'} de ${formatoPesos(c.valorCuota)}${cierre ? ` · termina el ${formatoFecha(cierre)}` : ''}`;
+        linea.textContent = `${c.numCuotas} cuota${c.numCuotas === 1 ? '' : 's'} de ${formatoPesos(c.valorCuota)}${cierre ? ` · termina ${enFrase(cierre)}` : ''}`;
         montarSiCambia(caja, html`
           <div class="pila pila--chica">
             <div class="hilera hilera--entre"><span class="texto-2">Total a devolver</span><span class="negrita">${formatoPesos(c.totalDevolver)}</span></div>
             ${base > 0 && ganancia > 0 ? html`<div class="hilera hilera--entre"><span class="texto-2">Ganancia</span><span class="negrita">${formatoPesos(ganancia)}${pct != null ? ` (${fmtPct(pct)} %)` : ''}</span></div>` : ''}
             <div class="hilera hilera--entre"><span class="texto-2">Cuotas</span><span class="negrita">${c.numCuotas} de ${formatoPesos(c.valorCuota)}${ultima !== c.valorCuota ? ` (la última, ${formatoPesos(ultima)})` : ''}</span></div>
             <div class="hilera hilera--entre"><span class="texto-2">Cierre estimado</span><span class="negrita">${cierre ? formatoFecha(cierre) : '—'}</span></div>
-            <div class="texto-2">${c.mora.porcentaje > 0 ? `Recargo si debe después del ${formatoFecha(cierre)}: ${fmtPct(c.mora.porcentaje)} % ${NOM_PERIODO[c.mora.periodicidad] || 'cada mes'} sobre ${c.mora.base === 'total' ? 'el total' : 'el saldo'} (se cambia abajo)` : 'Sin recargo si se atrasa'}</div>
+            <div class="texto-2">${c.mora.porcentaje > 0 ? `Recargo si debe después ${enFrase(cierre, undefined, { de: true })}: ${fmtPct(c.mora.porcentaje)} % ${NOM_PERIODO[c.mora.periodicidad] || 'cada mes'} sobre ${c.mora.base === 'total' ? 'el total' : 'el saldo'} (se cambia abajo)` : 'Sin recargo si se atrasa'}</div>
             ${tv.corto && base > 0 && !(yaDebia() && !ganancia) ? html`<div class="hilera hilera--entre"><span class="texto-2">Ganas</span><span class="negrita">${tv.textoCorto.replace(/^Ganas /, '')}</span></div>`
               : tv.mensualTexto && ganancia > 0 ? html`<div class="hilera hilera--entre"><span class="texto-2">Interés real</span><span class="negrita">${tv.mensualTexto} mensual</span></div><details class="n-detalles"><summary>Más detalles</summary><div class="hilera hilera--entre"><span class="texto-2">Interés real al año</span><span class="negrita">${tv.anualTexto}</span></div></details>` : ''}
           </div>`);

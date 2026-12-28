@@ -6,7 +6,7 @@ import * as store from '../data/store.js';
 import { html, $, toast, confirmar, boton, cifra, etiqueta, fila } from '../ui/ui.js';
 import { registrarPantalla, salir, ir } from '../ui/router.js';
 import { formatoPesos } from '../core/dinero.js';
-import { formatoFecha, hoy, sumarDias } from '../core/fechas.js';
+import { formatoFecha, enFrase, hoy, sumarDias } from '../core/fechas.js';
 import { estadoPrestamo, calcularPorcentaje, puedeMarcarNoPago, tituloCreditoTexto, lineaCuentaAbierta } from '../core/prestamos.js';
 import { tasaReal, tasaVisible } from '../core/tasa.js';
 import { palabrasCredito } from '../core/perfil.js';
@@ -44,7 +44,7 @@ const tituloCredito = (p) => tituloCreditoTexto(p || {}, palabrasCredito(store.d
 const esAbierta = (p) => !!(p?.abierto || p?.fiado);
 registrarPantalla('prestamo', { titulo: ({ id } = {}) => tituloCredito(store.obtener('prestamos', id)), pestaña: 'prestamos', atras: 'inicio', render: renderDetalle });
 
-const textoRenovado = (p) => `Renovado${p.fechaEstado ? ` el ${formatoFecha(p.fechaEstado)}` : ''} · sigue en el préstamo nuevo`;
+const textoRenovado = (p) => `Renovado${p.fechaEstado ? ` ${enFrase(p.fechaEstado)}` : ''} · sigue en el préstamo nuevo`;
 
 // ---------- Detalle ----------
 
@@ -80,7 +80,7 @@ function renderDetalle(cont, { id } = {}) {
   const nuevo = p.renovadoEn ? store.obtener('prestamos', p.renovadoEn) : null;
   const CADA = { unica: 'una sola vez', semanal: 'semanal', mensual: 'mensual' };
   const moraPactada = !abierta && !cerrado && p.mora?.porcentaje > 0 && est.fechaCierre
-    ? `${String(p.mora.porcentaje).replace('.', ',')} % ${CADA[p.mora.periodicidad] || 'mensual'}, desde el ${formatoFecha(sumarDias(est.fechaCierre, 1))}` : '';
+    ? `${String(p.mora.porcentaje).replace('.', ',')} % ${CADA[p.mora.periodicidad] || 'mensual'}, desde ${enFrase(sumarDias(est.fechaCierre, 1))}` : '';
   const dato = (rotulo, valor) => html`<div class="p-dato"><div class="texto-3">${rotulo}</div><div class="negrita">${valor}</div></div>`;
   const esVenta = p.origen === 'venta' || !!p.fiado;
   const gananciaTexto = est.ganancia == null
@@ -123,8 +123,8 @@ function renderDetalle(cont, { id } = {}) {
 
       ${p.estado === 'perdida' ? html`<div>${boton('Volvió a pagar', { attrs: { 'data-accion': 'reactivar' } })}</div>` : ''}
 
-      ${p.estado === 'perdida' ? html`<div class="banner banner--info">Anotado como «ya no me va a pagar» el ${formatoFecha(p.fechaEstado)}${p.motivoPerdida ? html`. Motivo: ${p.motivoPerdida}` : ''}.</div>` : ''}
-      ${nuevo ? html`<div class="banner banner--info">Renovado el ${formatoFecha(p.fechaEstado)}. <a href="#/prestamo?id=${nuevo.id}">Ver el préstamo nuevo</a></div>` : ''}
+      ${p.estado === 'perdida' ? html`<div class="banner banner--info">Anotado como «ya no me va a pagar» ${enFrase(p.fechaEstado)}${p.motivoPerdida ? html`. Motivo: ${p.motivoPerdida}` : ''}.</div>` : ''}
+      ${nuevo ? html`<div class="banner banner--info">Renovado ${enFrase(p.fechaEstado)}. <a href="#/prestamo?id=${nuevo.id}">Ver el préstamo nuevo</a></div>` : ''}
       ${viejo ? html`<div class="banner banner--info">Viene de una renovación. <a href="#/prestamo?id=${viejo.id}">Ver el préstamo anterior</a></div>` : ''}
 
       <div class="pila pila--chica">

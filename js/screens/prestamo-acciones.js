@@ -9,7 +9,7 @@ import {
 import { formatoPesos, formatoMiles, leerPesos, revisarPesos } from '../core/dinero.js';
 import { loQueDebe, resumenDebe, textoNoAbono } from '../core/clientes.js';
 import { avisoAbono, avisoTermino } from '../core/mensajes.js';
-import { esFechaValida, formatoFecha, hoy, sumarDias } from '../core/fechas.js';
+import { esFechaValida, enFrase, hoy, sumarDias } from '../core/fechas.js';
 import { estadoPrestamo, pagosDe, pagoSugerido, validarPago, marcarPerdida, cuentaParaCobro as cuentaCobroDe, crearPago, crearNoPago, crearDescuento, puedeMarcarNoPago } from '../core/prestamos.js';
 import { promesaVigente, textoPromesa, cuandoPromesa, opcionesPromesa } from '../core/promesa.js';
 import { pausa, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, campoCuenta, asegurarCuenta } from './cuentas.js';
@@ -30,21 +30,25 @@ const AVISO_RENOVADO = 'Este préstamo ya se renovó; borra primero el préstamo
 
 /** Botón del aviso para contarle al cliente: recibo del abono o, sin pago, que hoy no abonó. */
 function paraEnviar(prestamoId, pago = null, { reenvio = false } = {}) {
-  const { d, p, pagos, hoyF } = contexto(prestamoId);
+  const { p, hoyF: dia } = contexto(prestamoId); // el «no abonó» es de este día, aunque se mande después
   const c = store.obtener('clientes', p.clienteId);
   if (!c) return undefined;
-  const est = estadoPrestamo(p, pagos, hoyF);
-  const { total } = loQueDebe(d, c.id, hoyF); // si debe algo más, el mensaje lo dice
-  // «Terminó de pagar» solo al anotar el abono: no al reenviar un recibo viejo ni si hay una deuda dada por perdida.
-  const termino = pago && !reenvio && !total && !d.prestamos.some((x) => x.clienteId === c.id && x.estado === 'perdida');
-  const texto = termino ? avisoTermino(d, c.id, { pago }) : pago ? avisoAbono(d, pago, hoyF) : textoNoAbono({ nombre: c.nombre, trato: c.trato, est, total, debe: resumenDebe(d, c.id, hoyF) });
-  const [clave, titulo] = termino ? ['termino', 'Terminó de pagar'] : pago ? ['abono', 'Su abono'] : ['noabono', 'No abonó'];
-  return { clienteId: c.id, mensajes: [{ clave, titulo, texto, ref: pago ? { pago } : { clienteId: c.id } }] };
+  const armar = () => {
+    const { d, p, pagos, hoyF } = contexto(prestamoId);
+    const est = estadoPrestamo(p, pagos, hoyF);
+    const { total } = loQueDebe(d, c.id, hoyF); // si debe algo más, el mensaje lo dice
+    // «Terminó de pagar» solo al anotar el abono: no al reenviar un recibo viejo ni si hay una deuda dada por perdida.
+    const termino = pago && !reenvio && !total && !d.prestamos.some((x) => x.clienteId === c.id && x.estado === 'perdida');
+    const texto = termino ? avisoTermino(d, c.id, { pago }) : pago ? avisoAbono(d, pago, hoyF) : textoNoAbono({ nombre: c.nombre, trato: c.trato, est, total, debe: resumenDebe(d, c.id, hoyF), fecha: dia, hoy: hoyF });
+    const [clave, titulo] = termino ? ['termino', 'Terminó de pagar'] : pago ? ['abono', 'Su abono'] : ['noabono', 'No abonó'];
+    return [{ clave, titulo, texto, ref: pago ? { pago } : { clienteId: c.id } }];
+  };
+  return { clienteId: c.id, armar };
 }
 
 const avisarCliente = (prestamoId, pago) => {
   const e = paraEnviar(prestamoId, pago);
-  return e && { texto: 'Avisar por WhatsApp', alTocar: () => abrirEnviar(e.clienteId, e.mensajes) };
+  return e && { texto: 'Avisar por WhatsApp', alTocar: () => abrirEnviar(e.clienteId, e.armar) };
 };
 
 /** Aviso del último abono: qué terminó de pagar y, si es préstamo y se sabe lo entregado, cuánto dejó. */
@@ -66,7 +70,7 @@ export async function noPago(prestamoId) {
   const abonadoHoy = pagos.filter((x) => x.tipo === 'pago' && x.fecha === hoyF).reduce((s, x) => s + x.valor, 0);
   if (abonadoHoy > 0) { toast(`${nombre} ya abonó hoy ${formatoPesos(abonadoHoy)}. Lo que falta queda pendiente`, { tipo: 'info', duracion: 6000 }); return; }
   if (!puedeMarcarNoPago(p, hoyF)) {
-    if (p.fechaPrimeraCuota && hoyF < p.fechaPrimeraCuota) toast(`Todavía no le toca: la primera cuota es el ${formatoFecha(p.fechaPrimeraCuota)}`, { tipo: 'info' });
+    if (p.fechaPrimeraCuota && hoyF < p.fechaPrimeraCuota) toast(`Todavía no le toca: la primera cuota es ${enFrase(p.fechaPrimeraCuota)}`, { tipo: 'info' });
     else toast('Esta cuenta no tiene cuotas: no se marca «No abonó»', { tipo: 'info' });
     return;
   }
@@ -154,9 +158,9 @@ export function abrirPromesa(prestamoIds) {
 /** «Abonó» desde el cliente: si tiene varias deudas se pregunta de cuál; con una, va derecho. `soloHoy`: las que tocan hoy. */
 export const nombreDeuda = (p) => {
   if (p.importado) return `Deuda anterior de ${formatoPesos(p.totalDevolver)}`;
-  if (p.arrastre > 0) return `Préstamo renovado del ${formatoFecha(p.fechaInicio)}`; // lo que debe trae lo de antes
+  if (p.arrastre > 0) return `Préstamo renovado ${enFrase(p.fechaInicio, undefined, { de: true })}`; // lo que debe trae lo de antes
   const venta = p.origen === 'venta' || p.fiado;
-  return `${venta ? 'Venta' : 'Préstamo'} de ${formatoPesos(!venta && p.entregado > 0 ? p.entregado : p.totalDevolver)} del ${formatoFecha(p.fechaInicio)}`;
+  return `${venta ? 'Venta' : 'Préstamo'} de ${formatoPesos(!venta && p.entregado > 0 ? p.entregado : p.totalDevolver)} ${enFrase(p.fechaInicio, undefined, { de: true })}`;
 };
 
 /** Montos para anotar sin escribir: solo los distintos, y solo si hay de dónde escoger (sin cuotas, solo «Todo»). */
@@ -250,7 +254,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
     $('[data-recibo]', form)?.addEventListener('click', async () => {
       const e = paraEnviar(prestamoId, editado, { reenvio: true });
       if (!e) { toast('Este préstamo no tiene cliente', { tipo: 'error' }); return; }
-      cerrar(null); await pausa(); abrirEnviar(e.clienteId, e.mensajes);
+      cerrar(null); await pausa(); abrirEnviar(e.clienteId, e.armar);
     });
 
     $('[data-eliminar]', form)?.addEventListener('click', async () => {

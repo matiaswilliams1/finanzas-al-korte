@@ -7,7 +7,7 @@ import { html, montar, $, boton, cifra, fila, listaVacia } from '../ui/ui.js';
 import { registrarPantalla, alEntrar } from '../ui/router.js';
 import { todosLosMovimientos, filtrarMovimientos, totalesMovimientos } from '../core/movimientos.js';
 import { formatoPesos } from '../core/dinero.js';
-import { hoy, sumarDias, diaSemana, formatoCorto, NOMBRES_DIAS, MESES_CORTOS } from '../core/fechas.js';
+import { hoy, diaSemana, formatoFecha, NOMBRES_DIAS, MESES_CORTOS } from '../core/fechas.js';
 import { pintar, abrirOrigen, sinDibujos } from './cuentas.js';
 
 const PASO = 100;
@@ -25,10 +25,9 @@ registrarPantalla('movimientos', { titulo: 'Movimientos', pestaña: 'movimientos
 
 const mesTexto = (m) => `${MESES_CORTOS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 function diaTexto(f, hoyF) {
-  if (f === hoyF) return 'Hoy';
-  if (f === sumarDias(hoyF, -1)) return 'Ayer';
   if (!f) return 'Sin fecha';
-  return `${NOMBRES_DIAS[diaSemana(f)]} ${formatoCorto(f)}${f.slice(0, 4) !== hoyF.slice(0, 4) ? ` ${f.slice(0, 4)}` : ''}`;
+  const t = formatoFecha(f, hoyF);
+  return t === 'Hoy' || t === 'Mañana' ? t : `${NOMBRES_DIAS[diaSemana(f)]} ${t}`;
 }
 
 const linea = (texto, valor) => html`<div class="di-linea"><span class="texto-2">${texto}</span><strong>${valor}</strong></div>`;
