@@ -204,6 +204,9 @@ html.letra-grande .banco-op { font-size: 16px; }
 .ev-pie [data-principal] { flex: 2; }
 .ev-pie { flex-wrap: wrap; }
 .ev-pie p { flex: 1 0 100%; }
+.ev-quien { display: block; text-align: center; font-size: 1.05rem; }
+.ev-quien strong { display: block; font-size: 1.35rem; line-height: 1.2; }
+.ev-quien span { display: block; }
 
 /* Primeros pasos */
 .pasos__barra { display: flex; gap: 4px; }

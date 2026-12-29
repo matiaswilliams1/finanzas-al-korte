@@ -6,8 +6,8 @@ import * as store from '../data/store.js';
 import { negocioAlGuardar } from '../core/perfil.js';
 import {
   html, $, delegar, montar, toast, abrirHoja, confirmar, mostrarErrores,
-  boton, cifra, fila, listaVacia, campoTexto, campoDinero, campoFecha, selector,
-} from '../ui/ui.js';
+  boton, cifra, fila, listaVacia, campoTexto, campoDinero, campoFecha, selector, preguntarRaro } from '../ui/ui.js';
+import { movimientoRaro } from '../core/raro.js';
 import { formatoPesos, revisarPesos } from '../core/dinero.js';
 import { ultimosUsados, cambiosDeSaldo, categoriaPorDefecto, categoriaEscrita, cuentasDeDiario } from '../core/anotar.js';
 import { saldoCuenta } from '../core/capital.js';
@@ -210,6 +210,7 @@ export async function abrirMovimiento({ tipo, id = null, cuentaId = null } = {})
         toast('Cambios guardados', { tipo: 'ok' });
         cerrar(id);
       } else {
+        if (!(await preguntarRaro(movimientoRaro(store.datos(), campos)))) return;
         if (tipo !== 'ingreso' && !campos.yaEnSaldo) {
           const cid = await elegirCuenta({ cuentaId: v.cuentaId, valor, excluir: esTransf ? [v.cuentaDestinoId] : [], transferencia: esTransf });
           if (!cid) return;

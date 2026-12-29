@@ -4,8 +4,8 @@
 // Acciones sobre un préstamo: pagar, pago rápido, no pagó, descuento, pérdida.
 import * as store from '../data/store.js';
 import {
-  html, $, toast, confirmar, celebrar, mostrarErrores, boton, campoDinero, campoFecha, campoArea, etiqueta, errorCampo,
-} from '../ui/ui.js';
+  html, $, toast, confirmar, celebrar, mostrarErrores, boton, campoDinero, campoFecha, campoArea, etiqueta, errorCampo, preguntarRaro } from '../ui/ui.js';
+import { abonoRaro } from '../core/raro.js';
 import { formatoPesos, formatoMiles, leerPesos, revisarPesos } from '../core/dinero.js';
 import { loQueDebe, resumenDebe, textoNoAbono } from '../core/clientes.js';
 import { avisoAbono, avisoTermino } from '../core/mensajes.js';
@@ -273,6 +273,7 @@ export async function abrirPagar(prestamoId, { pagoId = null, valor = null, fech
       if (r.errores.valor && pago.valor > saldo) r.errores.valor = textoSupera(pago.valor, saldo, hayOtra);
       if (!r.ok) { mostrarErroresSeguro(form, r.errores); return; }
       mostrarErrores(form, {});
+      if (!editado && !(await preguntarRaro(abonoRaro(store.datos(), { clienteId: p.clienteId, nombre: cliente?.nombre || 'El cliente', valor: v.valor, fecha: v.fecha, saldo }, hoyF)))) return;
       // Si ese día decía «No abonó» y llegó con la plata, la marca se quita sola («Deshacer» la devuelve).
       const marca = otros().find((x) => x.tipo === 'nopago' && x.fecha === v.fecha);
       const campos = { valor: v.valor, fecha: v.fecha, cuentaId: v.cuentaId, nota: v.nota };

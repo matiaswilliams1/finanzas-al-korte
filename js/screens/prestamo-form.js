@@ -4,8 +4,8 @@
 // Formulario de préstamo: nuevo, editar, completar (importados) y renovar. Calcula en vivo.
 import * as store from '../data/store.js';
 import {
-  html, $, toast, celebrar, leerFormulario, boton, campoDinero, campoFecha, campoTexto, selector, segmentado, crudo, montarSiCambia, confirmar,
-} from '../ui/ui.js';
+  html, $, toast, celebrar, leerFormulario, boton, campoDinero, campoFecha, campoTexto, selector, segmentado, crudo, montarSiCambia, confirmar, preguntarRaro } from '../ui/ui.js';
+import { prestamoRaro } from '../core/raro.js';
 import { formatoPesos, formatoMiles, leerPesos } from '../core/dinero.js';
 import { esFechaValida, formatoFecha, enFrase, hoy, sumarDias } from '../core/fechas.js';
 import {
@@ -406,6 +406,8 @@ export async function abrirFormPrestamo({ id = null, clienteId = null, renovarDe
         candidato.cuentaId = id;
       }
       if (existente?.importado === true && c.cuentaId && c.entregado > 0 && !(await confirmar({ titulo: 'Sale plata de tu cuenta', mensaje: `Lo cambiaste a préstamo nuevo: van a salir ${formatoPesos(c.entregado)} de ${store.obtener('cuentas', c.cuentaId)?.nombre || 'tu cuenta'}.`, aceptar: 'Sí, descontar' }))) return;
+
+      if (!existente && !(await preguntarRaro(prestamoRaro(store.datos(), { ...candidato, nombre: store.obtener('clientes', candidato.clienteId)?.nombre || 'ese cliente' }, hoyF)))) return;
 
       if (viejo) {
         let n;

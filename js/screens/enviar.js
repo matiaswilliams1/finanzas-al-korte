@@ -49,9 +49,11 @@ export function abrirEnviar(clienteId, armar) {
       const tactil = matchMedia('(pointer: coarse)').matches;
       const rotulo = (compartir) => {
         principal.textContent = !compartir ? 'Copiar imagen y abrir WhatsApp' : m.ref.entrega ? 'Enviar prueba de entrega' : entrega ? 'Enviar con la foto' : 'Enviar imagen';
-        $('[data-ayuda]', el).textContent = compartir
-          ? `${enAndroid ? 'Va' : `En WhatsApp, escoge ${c ? `a ${nombreSaludo(c.nombre, c.trato)}` : 'el chat'}: va`} la imagen con el mensaje.` // en el APK se abre de una vez el chat
-          : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`;
+        // A quién va, en grande: es lo último que se mira antes de salir a WhatsApp. El APK abre ese chat de una vez.
+        const directo = compartir && enAndroid && !!telefono;
+        montar($('[data-ayuda]', el), html`
+          ${c ? html`<span class="ev-quien">${directo ? 'Se abre el chat de' : 'En WhatsApp escoge a'} <strong>${c.nombre}</strong>${telefono ? html`<span>${telefono}</span>` : ''}</span>` : 'En WhatsApp escoge el chat.'}
+          ${compartir ? (directo ? 'Si WhatsApp pide escoger, es ese.' : '') : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`}`);
       };
 
       // Sin `await`: el iPhone solo deja abrir WhatsApp o compartir en el mismo instante del toque.

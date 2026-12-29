@@ -342,6 +342,9 @@ export async function confirmar({ titulo = '¿Seguro?', mensaje = '', aceptar = 
   return resultado;
 }
 
+/** Lo raro de lo que se va a guardar (core/raro.js): sin motivos, sigue de una. */
+export const preguntarRaro = async (motivos) => !motivos.length || confirmar({ titulo: '¿Está bien?', mensaje: motivos.join(' '), aceptar: 'Sí, guardar', cancelar: 'Revisar' });
+
 // ---------- Celebración ----------
 export function celebrar(mensaje = '¡Registrado!', opciones = {}) {
   toast(mensaje, { tipo: 'ok', ...opciones });
