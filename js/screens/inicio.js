@@ -122,7 +122,7 @@ function tarjetaCapital(d, h) {
   };
   return html`<section class="capital" aria-label="Capital General">
     <div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p>
-      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Aparte, en mercancía: ${$p(valorInventario(d))}</p>` : ''}</div>
+      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Aparte, mercancía a precio de venta: ${$p(valorInventario(d))}</p>` : ''}</div>
     <div class="capital__filas">${filas.map(fila)}</div>
     ${filas.length > 1 ? boton('Cuadrar caja', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
   </section>`;

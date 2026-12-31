@@ -18,7 +18,7 @@ import { pedir, enBase64 } from '../ui/nativo.js';
 import { guardarCopia, recuperar } from './copia.js';
 import { cambiarPin, sacarPin, pintarSeguridad } from './candado.js';
 
-const VERSION_APP = '6.0'; // la misma de sw.js: app.test.js lo revisa
+const VERSION_APP = '6.1'; // la misma de sw.js: app.test.js lo revisa
 const esGoogle = () => modo() === 'google';
 
 function ultimaVez() {

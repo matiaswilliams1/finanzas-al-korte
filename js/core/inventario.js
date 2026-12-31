@@ -278,8 +278,12 @@ export function planReembolso(datos, prestamoId, valor) {
   return out;
 }
 
+// A precio de venta, que es como cuadra el negocio; sin precio puesto, lo que costó.
 export function valorInventario(datos) {
   const movs = datos.movInventario || [];
   return vivos(datos.productos) // archivado no es vendido: la mercancía sigue ahí
-    .reduce((s, p) => s + estadoProducto(p, movs).valorInventario, 0);
+    .reduce((s, p) => {
+      const e = estadoProducto(p, movs);
+      return s + (p.precio > 0 ? Math.round(Math.max(0, e.unidades) * p.precio) : e.valorInventario);
+    }, 0);
 }

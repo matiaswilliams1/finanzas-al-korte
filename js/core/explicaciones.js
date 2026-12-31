@@ -13,7 +13,7 @@ export const EXPLICACIONES = {
   'tasa-real': { titulo: 'Tasa real', texto: 'Es lo que de verdad rinde o cuesta el dinero cada mes, contando cuándo entra y sale cada pago. Sirve para comparar un préstamo con otro de forma justa.' },
   'ganancia-prestamo': { titulo: 'Ganancia del préstamo', texto: 'Es lo que te devuelven de más: total a devolver menos lo que entregaste. Solo cuenta como ganancia a medida que te van pagando.' },
   'venta-credito': { titulo: 'Venta a crédito', texto: 'Vendes hoy y te pagan en cuotas. Finanzas al Korte la trata como un préstamo: ves cada cuota, la mora y cuánto te falta cobrar. El producto sale del inventario al vender.' },
-  'valor-inventario': { titulo: 'Valor del inventario', texto: 'Es lo que te costó la mercancía que aún tienes sin vender: unidades por costo promedio. No es lo que ganarías al venderla, sino lo que pagaste por ella.' },
+  'valor-inventario': { titulo: 'Valor del inventario', texto: 'Es lo que vale a precio de venta la mercancía que aún tienes sin vender: unidades por el precio al que la vendes. Si a un producto no le has puesto precio, cuenta lo que te costó.' },
   'costo-promedio': { titulo: 'Costo promedio', texto: 'Si compras el mismo producto a precios distintos, el costo promedio es el punto medio según las unidades. Con él se calcula tu ganancia real en cada venta.' },
   'ganancia-venta': { titulo: 'Ganancia por venta', texto: 'Es el precio al que vendes menos lo que te costó ese producto (costo promedio). Ejemplo: vendes en $30.000 algo que te costó $20.000, ganas $10.000.' },
   'por-cobrar': { titulo: 'Por cobrar', texto: 'Plata que ya ganaste pero todavía no te han pagado. Cuando te llegue, tócala como cobrada y entrará a la cuenta que elijas.' },
