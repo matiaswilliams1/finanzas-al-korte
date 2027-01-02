@@ -5,6 +5,8 @@
 // No importa motores de otras piezas: lee los campos del esquema.
 import { estadoPrestamo, pagadoDeMas, pagosDe } from './prestamos.js';
 import { hoy as hoyBogota, compararFechas } from './fechas.js';
+import { valorInventario } from './inventario.js';
+import { modulosEfectivos } from '../data/esquema.js';
 
 const vivos = (l) => (l || []).filter((x) => !x.deleted);
 const por = (lista, id) => vivos(lista).find((x) => x.id === id);
@@ -173,8 +175,10 @@ export function capitalTotal(datos, hoy) {
   const detalle = saldosCuentas(datos).map(({ cuenta, saldo }) => ({ id: cuenta.id, nombre: cuenta.nombre, tipo: cuenta.tipo, saldo }));
   const totalCuentas = detalle.reduce((s, c) => s + c.saldo, 0);
   const cartera = carteraPorCobrar(datos, hoy);
+  const mercancia = modulosEfectivos(datos.ajustes, datos).has('compraventa') ? valorInventario(datos) : 0;
   return {
-    total: totalCuentas + cartera.total,
+    total: totalCuentas + cartera.total + mercancia,
+    mercancia,
     cuentas: { total: totalCuentas, detalle },
     inversiones: detalle.filter((c) => c.tipo === 'inversion').reduce((s, c) => s + c.saldo, 0),
     cartera: { total: cartera.total, mora: cartera.mora, intereses: cartera.intereses, sinIntereses: cartera.total - cartera.intereses }, // sinIntereses: lo ya prestado, sin la ganancia por cobrar

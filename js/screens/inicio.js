@@ -7,14 +7,13 @@ import { registrarPantalla, ir, repintar, alEntrar } from '../ui/router.js';
 import { html, montar, delegar, boton, cifra, fila, icono, toast, toqueRepetido } from '../ui/ui.js';
 import * as store from '../data/store.js';
 import * as sync from '../data/sync.js';
-import { estadoGuia, modulosEfectivos, prestaPlata } from '../data/esquema.js';
+import { estadoGuia, prestaPlata } from '../data/esquema.js';
 import { hoy, enFrase } from '../core/fechas.js';
 import { formatoPesos as $p } from '../core/dinero.js';
 import { capitalTotal, saldosCuentas, unaVez } from '../core/capital.js';
 import { quienMeDebe, clientesEnRuta, ordenarPorRuta, enlaceMapa } from '../core/clientes.js';
 import { textoPromesa } from '../core/promesa.js';
 import { estadoPrestamo, cuotasQueDebe } from '../core/prestamos.js';
-import { valorInventario } from '../core/inventario.js';
 import { abrirFormCuenta, iniciales, avatarCuenta } from './cuentas.js';
 import { abrirCierre } from './cierre.js';
 import { guardarCopia, diasSinGuardar, subirAGoogle } from './copia.js';
@@ -37,7 +36,7 @@ export function filasCapital(datos, hoyF) {
   const cuentas = saldosCuentas(datos).filter((x) => !x.cuenta.archivada || x.saldo).sort((a, b) => orden(a.cuenta) - orden(b.cuenta));
   return {
     total: cap.total,
-    filas: [...cuentas.map(({ cuenta, saldo }) => ({ cuenta, nombre: cuenta.nombre, valor: saldo })), { nombre: 'Cartera general', valor: cap.cartera.total }],
+    filas: [...cuentas.map(({ cuenta, saldo }) => ({ cuenta, nombre: cuenta.nombre, valor: saldo })), { nombre: 'Cartera general', valor: cap.cartera.total }, ...(cap.mercancia ? [{ nombre: 'Mercancía', valor: cap.mercancia, mercancia: true }] : [])],
   };
 }
 
@@ -115,14 +114,14 @@ export function ordenDeCobro(filas, rutaOrden, atendidos = new Set()) {
 
 function tarjetaCapital(d, h) {
   const { total, filas } = filasCapital(d, h);
-  const fila = ({ cuenta, nombre, valor }) => {
+  const fila = ({ cuenta, nombre, valor, mercancia }) => {
     const falta = cuenta?.saldoPorPoner && valor <= 0;
-    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono('clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor" style="--letras:${(falta ? 'Falta poner ›' : $p(valor)).length}">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
+    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono(mercancia ? 'caja' : 'clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor" style="--letras:${(falta ? 'Falta poner ›' : $p(valor)).length}">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
+    if (mercancia) return html`<a class="capital__fila" href="#/inventario">${dentro}</a>`;
     return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<button type="button" class="capital__fila" data-accion="cartera">${dentro}</button>`;
   };
   return html`<section class="capital" aria-label="Capital General">
-    <div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p>
-      ${d.productos.length && modulosEfectivos(d.ajustes, d).has('compraventa') ? html`<p class="capital__nota">Aparte, mercancía a precio de venta: ${$p(valorInventario(d))}</p>` : ''}</div>
+    <div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:${$p(total).length}">${$p(total)}</p></div>
     <div class="capital__filas">${filas.map(fila)}</div>
     ${filas.length > 1 ? boton('Cuadrar caja', { variante: 'secundario', bloque: true, attrs: { 'data-accion': 'cuadrar' } }) : ''}
   </section>`;

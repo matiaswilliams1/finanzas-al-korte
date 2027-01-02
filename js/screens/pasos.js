@@ -162,7 +162,7 @@ export const LECCIONES = [
   ['Vendiste', 'En «+ Anotar», toca «Vendí», escoge el producto y si te pagan «De contado», «Después» o «En cuotas». El inventario baja solo.',
     () => html`<div class="lista"><div class="fila"><span class="fila__avatar">C</span><div class="fila__cuerpo"><div class="fila__titulo">Cera</div><div class="fila__sub">Quedan 22</div></div><strong>$18.000</strong></div></div>`],
   ['Mándale su cuenta', 'Al guardar sale un botón de WhatsApp. Tócalo y le envías esta imagen: lo que compró, lo que abonó y lo que debe.', reciboEjemplo],
-  ['Tu Capital General', 'Es tu efectivo, lo que tienes en cada banco y lo que te deben. Está arriba, en «Mi negocio». Lo que tú debes no se resta.',
+  ['Tu Capital General', 'Es tu efectivo, lo que tienes en cada banco, lo que te deben y la mercancía a precio de venta. Está arriba, en «Mi negocio». Lo que tú debes no se resta.',
     () => capital(html`<div class="capital__caja"><p class="capital__rotulo">Capital General</p><p class="capital__total" style="--letras:10">$1.600.000</p></div>
       <div class="capital__filas">${renglon('Efectivo', '$400.000')}${renglon('Nequi', '$630.000')}${renglon('Cartera general', '$570.000')}</div>`)],
   ['Cuadra la caja', 'Al final del día cuenta tu plata y toca «Cuadrar caja»: la app te dice si sobra o falta.',

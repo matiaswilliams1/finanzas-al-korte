@@ -186,6 +186,7 @@ function renderCuentas(cont) {
         <div class="bi-total"><span class="capital__rotulo">Capital General</span>${cifra(cap.total, { tam: 'l', signo: cap.total < 0 })}</div>
         ${activas.map(filaCuenta)}
         ${fila({ titulo: 'Cartera general', subtitulo: 'Lo que te deben', derecha: cifra(cap.cartera.total, { tam: 's' }), ruta: 'inicio', avatar: icono('clientes', { tam: 20 }) })}
+        ${cap.mercancia ? fila({ titulo: 'Mercancía', subtitulo: 'A precio de venta', derecha: cifra(cap.mercancia, { tam: 's' }), ruta: 'inventario', avatar: icono('caja', { tam: 20 }) }) : ''}
       </div>
       ${faltaPorPoner(filas) ? html`<div class="texto-2">Hay cuentas donde falta poner cuánto tienes.</div>` : ''}
       <div class="pila pila--chica">
