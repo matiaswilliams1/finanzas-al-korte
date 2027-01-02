@@ -28,6 +28,12 @@ export function nombreSaludo(nombre, trato = '') {
 export const saludar = (nombre, trato = '') => [saludo(), nombreSaludo(nombre, trato)].filter(Boolean).join(', ');
 
 const vivos = (l) => (l || []).filter((x) => x && !x.deleted);
+
+/** Para el buscador al vender y cotizar: por cualquier parte del nombre, sin tildes. Sin texto, nadie. */
+export function buscarClientes(clientes, texto, max = 6) {
+  const q = normalizarNombre(texto);
+  return q ? clientes.filter((c) => normalizarNombre(c.nombre).includes(q)).sort((x, y) => x.nombre.localeCompare(y.nombre, 'es')).slice(0, max) : [];
+}
 const suma = (l, k) => l.reduce((s, x) => s + x[k], 0);
 
 /** «Fiado», «Arroz», «Arroz y Gaseosa», «Arroz, Gaseosa y 2 más»... según lo que se llevó. */

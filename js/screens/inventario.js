@@ -19,12 +19,14 @@ import {
   juntarLineas, validarCarrito, crearVentaCarrito, planBorrarVenta, planDevolucion, planReembolso, porDevolver,
 } from '../core/inventario.js';
 import { negocioQueVende } from '../core/cierre.js';
+import { buscarClientes } from '../core/clientes.js';
 import { fotoDe } from '../core/recibo.js';
 import { abrirEnviar } from './enviar.js';
 import { guardarFotoProducto } from './fotos.js';
 import { avisoCompra } from '../core/mensajes.js';
 import { pintar, hojaForm, alEnviar, mostrarErroresSeguro, opcionesCuentas, asegurarCuenta, pausa, campoCuenta } from './cuentas.js';
 import { abrirFormCliente } from './clientes.js';
+import { abrirCotizacion } from './cotizar.js';
 import { elegirCuenta } from '../ui/saldo.js';
 
 // ---------- Ayudantes ----------
@@ -143,6 +145,34 @@ export function conectarNuevoCliente(form, nombre = 'clienteId') {
   });
 }
 
+/** Buscador encima del selector de cliente: se escribe, se toca el nombre que sale y queda escogido. */
+export function conectarBuscaCliente(form, clientes, nombre = 'clienteId') {
+  const sel = form.elements.namedItem(nombre);
+  if (!sel || clientes.length <= 5) return;
+  const caja = document.createElement('div');
+  caja.className = 'pila pila--chica';
+  montar(caja, html`<input type="search" class="campo__control" placeholder="Buscar por nombre" aria-label="Buscar cliente" autocomplete="off"><div class="pila pila--chica" data-hallados aria-live="polite"></div>`);
+  sel.before(caja);
+  const inp = $('input', caja);
+  const lista = $('[data-hallados]', caja);
+  const pintarHallados = () => {
+    const hallados = buscarClientes(clientes, inp.value);
+    montar(lista, !inp.value.trim() ? html`` : hallados.length
+      ? html`${hallados.map((c) => boton(c.nombre, { variante: 'secundario', bloque: true, attrs: { 'data-hallado': c.id } }))}`
+      : html`<span class="texto-2">Nadie con ese nombre.</span>`);
+  };
+  const escoger = (id) => { sel.value = id; inp.value = ''; pintarHallados(); sel.dispatchEvent(new Event('change', { bubbles: true })); };
+  // Arriba de la ventana: si no, el teclado y el botón de abajo tapan los nombres.
+  inp.addEventListener('input', () => { pintarHallados(); inp.scrollIntoView({ block: 'start' }); });
+  inp.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    const primero = $('[data-hallado]', lista);
+    if (primero) escoger(primero.dataset.hallado);
+  });
+  lista.addEventListener('click', (ev) => { const b = ev.target.closest('[data-hallado]'); if (b) escoger(b.dataset.hallado); });
+}
+
 function cargarFotos(raiz) {
   for (const img of raiz.querySelectorAll('img[data-foto]')) {
     // Una copia recuperada trae la foto anotada pero no el archivo: se ve como si no tuviera.
@@ -223,6 +253,7 @@ function renderInventario(cont) {
     <div class="pila pila--grande">
       <div class="ng-arriba">
         ${d.productos.length ? boton('Vendí', { attrs: { 'data-accion': 'venta' } }) : ''}
+        ${d.productos.length ? boton('Cotizar', { variante: 'secundario', attrs: { 'data-accion': 'cotizar' } }) : ''}
         ${boton('Agregar producto', { variante: d.productos.length ? 'secundario' : 'primario', attrs: { 'data-accion': 'nuevo' } })}
       </div>
       ${d.productos.length > 8 ? campoTexto({ nombre: 'buscar', etiqueta: 'Buscar producto', tipo: 'search', valor: busqueda, placeholder: 'Nombre del producto' }) : ''}
@@ -230,6 +261,7 @@ function renderInventario(cont) {
     </div>`, {
     venta: () => abrirVenta(),
     nuevo: () => abrirFormProducto(),
+    cotizar: () => abrirCotizacion(),
   });
   cargarFotos(raiz);
   const buscar = $('[name="buscar"]', raiz);
@@ -402,6 +434,7 @@ export async function abrirFormProducto({ id = null, suelto = false, enPrecio = 
           ${existente ? '' : html`
             ${selector({ nombre: 'cuentaId', etiqueta: '¿De dónde salió la plata?', valor: '', opciones: [{ valor: '', texto: 'Ya los tenía (no descuenta nada)' }, ...cuentas] })}
             <p class="texto-3" data-texto-cuenta aria-live="polite"></p>`}
+          ${campoDinero({ nombre: 'precioMayor', etiqueta: 'Al por mayor lo vendes a (para cotizar)', valor: existente?.precioMayor || null })}
           ${esSuelto ? '' : campoTexto({ nombre: 'minimo', etiqueta: 'Avisarme cuando queden', tipo: 'number', valor: existente?.minimo || '', placeholder: '0 = sin aviso', attrs: { min: '0', step: '1', inputmode: 'numeric' } })}
           ${campoTexto({ nombre: 'nota', etiqueta: 'Nota', valor: existente?.nota || '' })}
         </div></details>
@@ -445,7 +478,8 @@ export async function abrirFormProducto({ id = null, suelto = false, enPrecio = 
       if (unidades > 0 && costo < 1) errores.costo = esSuelto ? 'Escribe lo que te costó' : 'Escribe el costo por unidad para registrar tus unidades';
       mostrarErroresSeguro(form, errores);
       if (Object.keys(errores).length) return;
-      const campos = { nombre, suelto: esSuelto, costo, precio, negocioId: negocioAlGuardar(null, existente, negocioDeProducto(d)), minimo, archivado: existente?.archivado || false, nota: v.nota || '' };
+      const precioMayor = Number.isInteger(v.precioMayor) && v.precioMayor > 0 ? v.precioMayor : 0;
+      const campos = { nombre, suelto: esSuelto, costo, precio, precioMayor, negocioId: negocioAlGuardar(null, existente, negocioDeProducto(d)), minimo, archivado: existente?.archivado || false, nota: v.nota || '' };
       let p;
       await store.juntos((t) => {
         p = existente ? t.actualizar('productos', existente.id, campos) : t.crear('productos', campos);
@@ -748,6 +782,7 @@ export async function abrirVenta({ productoId = null, clienteId = '', id = null 
     form.addEventListener('input', alCambiar);
     form.addEventListener('change', alCambiar);
     conectarNuevoCliente(form);
+    conectarBuscaCliente(form, d.clientes);
     form.addEventListener('click', (ev) => {
       const t = ev.target instanceof Element ? ev.target : null;
       const propio = t?.closest('[data-propio]');

@@ -77,7 +77,7 @@ const apenas = (datos, pago) => ({
 });
 
 /**
- * `ref` dice de qué es: { prestamoId } (préstamo o venta que quedó debiendo), { movIds } (venta pagada), { pago } (abono), { clienteId } (estado de cuenta) o { entrega } (la foto de una entrega, como prueba: sin plata).
+ * `ref` dice de qué es: { cotizacion } (productos cotizados, sin deuda), { prestamoId } (préstamo o venta que quedó debiendo), { movIds } (venta pagada), { pago } (abono), { clienteId } (estado de cuenta) o { entrega } (la foto de una entrega, como prueba: sin plata).
  * Devuelve { titulo, fecha, nombre, rotulo, cosas, cuentas, total, nota, abonos, proximos, termina }.
  */
 export function recibo(datos, ref, hoy) {
@@ -85,6 +85,14 @@ export function recibo(datos, ref, hoy) {
     const f = vivos(datos.fotos).find((x) => x.id === ref.entrega);
     return { titulo: 'Prueba de entrega', fecha: f?.fecha || hoy, nombre: vivos(datos.clientes).find((c) => c.id === f?.clienteId)?.nombre || '', rotulo: f ? `Entregado a las ${horaDe(f.createdAt)}` : '',
       cosas: [], cuentas: [], total: null, nota: '', abonos: [], proximos: [], termina: null };
+  }
+  if (ref.cotizacion) {
+    const q = ref.cotizacion;
+    const cosas = q.lineas.map((l) => ({ nombre: l.nombre, productoId: l.productoId, fotoId: fotoDe(datos, l.productoId)?.id || null,
+      detalle: l.unidades > 1 ? `${l.unidades} × ${formatoPesos(l.precio)}` : '', valor: l.unidades * l.precio }));
+    return { titulo: 'Cotización', fecha: hoy, nombre: vivos(datos.clientes).find((c) => c.id === q.clienteId)?.nombre || '',
+      rotulo: `Precios al por ${q.mayor ? 'mayor' : 'menor'} · ${q.credito ? 'A crédito' : 'De contado'}`,
+      cosas, cuentas: [], total: { texto: 'Total', valor: suma(cosas) }, nota: q.nota || '', abonos: [], proximos: [], termina: null };
   }
   const p = vivos(datos.prestamos).find((x) => x.id === (ref.prestamoId || ref.pago?.prestamoId));
   const movs = ref.movIds ? vivos(datos.movInventario).filter((m) => ref.movIds.includes(m.id)) : [];

@@ -145,3 +145,14 @@ export function mensajesDelCliente(datos, clienteId, hoy) {
   agregar('cuenta', 'Estado de cuenta', textoEstadoCuenta(datos, clienteId, hoy), { clienteId });
   return out;
 }
+
+/** La cotización que pidió: cada producto con su valor, al por menor o al por mayor, de contado o a crédito. */
+export function textoCotizacion({ nombre = '', trato = '', lineas, mayor = false, credito = false, nota = '' }) {
+  const cosas = lineas.map((l) => ({ nombre: l.unidades > 1 ? `${l.nombre} (${l.unidades} × ${formatoPesos(l.precio)})` : l.nombre, valor: l.unidades * l.precio }));
+  const total = cosas.reduce((s, x) => s + x.valor, 0);
+  return `${saludar(nombre, trato)}, esta es la cotización que ${trato ? 'solicitó' : 'solicitaste'}:${renglones(cosas)}\n\nTotal: ${formatoPesos(total)}\nPrecios al por ${mayor ? 'mayor' : 'menor'}. Pago ${credito ? 'a crédito' : 'de contado'}.${nota ? `\n${nota}` : ''}\n¡Gracias!`;
+}
+
+// La ronda de cobros: los 15 y los 28 entran todos los que deben; los demás días, a quienes les toca.
+export const diaDeTodos = (hoyF) => ['15', '28'].includes(hoyF.slice(8));
+export const paraRonda = (filas, todos, yaVistos = []) => filas.filter((f) => f.p.clienteId && (todos || f.cobro.valor > 0) && !yaVistos.includes(f.p.clienteId));

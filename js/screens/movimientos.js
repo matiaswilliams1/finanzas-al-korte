@@ -9,6 +9,8 @@ import { todosLosMovimientos, filtrarMovimientos, totalesMovimientos } from '../
 import { formatoPesos } from '../core/dinero.js';
 import { hoy, diaSemana, formatoFecha, NOMBRES_DIAS, MESES_CORTOS } from '../core/fechas.js';
 import { pintar, abrirOrigen, sinDibujos } from './cuentas.js';
+import { tarjetaFijos, accionesFijos } from './fijos.js';
+import { mesesPorVenir } from '../core/fijos.js';
 
 const PASO = 100;
 // Se conservan mientras la app está abierta. mes null = el mes actual; '' = todos.
@@ -79,13 +81,14 @@ function render(cont) {
   const hoyF = hoy();
   const todos = todosLosMovimientos(d, hoyF);
   const mes = filtro.mes ?? hoyF.slice(0, 7);
-  const meses = [...new Set([hoyF.slice(0, 7), ...todos.map((m) => m.fecha.slice(0, 7))])].filter(Boolean).sort().reverse();
+  const meses = [...new Set([hoyF.slice(0, 7), ...mesesPorVenir(d, hoyF.slice(0, 7)), ...todos.map((m) => m.fecha.slice(0, 7))])].filter(Boolean).sort().reverse();
   // Solo cambia la lista: el buscador conserva el foco.
   const repintarLista = () => montar($('[data-resultados]', cont), resultados(todos, filtro.mes ?? hoyF.slice(0, 7), hoyF));
   const cambiar = (cambios) => {
     Object.assign(filtro, cambios);
     limite = PASO;
     $('[data-mes]', cont).value = filtro.mes ?? hoyF.slice(0, 7);
+    montar($('[data-fijos]', cont), tarjetaFijos(d, filtro.mes || hoyF.slice(0, 7), hoyF));
     repintarLista();
   };
 
@@ -102,11 +105,13 @@ function render(cont) {
           </select>
         </label>
       </div>
+      <div data-fijos>${tarjetaFijos(d, mes || hoyF.slice(0, 7), hoyF)}</div>
       <div class="pila pila--grande" data-resultados>${resultados(todos, mes, hoyF)}</div>
     </div>`, {
     'todos-los-meses': () => cambiar({ mes: '' }),
     mas: () => { limite += PASO; repintarLista(); },
     mov: (el) => abrirOrigen(el.dataset.col, el.dataset.ref),
+    ...accionesFijos,
   });
   $('[data-mes]', cont).addEventListener('change', (ev) => cambiar({ mes: ev.target.value }));
   $('[data-buscar]', cont).addEventListener('input', (ev) => cambiar({ texto: ev.target.value }));

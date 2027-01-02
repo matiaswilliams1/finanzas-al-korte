@@ -311,7 +311,7 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
 /* ---- 5.2 ventas ---- */
 /* Si no caben los dos en un renglón, cada uno ocupa el suyo. */
 .ng-arriba { display: flex; flex-wrap: wrap; gap: var(--e-2); max-width: 480px; }
-.ng-arriba > * { flex: 1 1 auto; }
+.ng-arriba > * { flex: 1 1 40%; } /* dos iguales arriba y el tercero a lo ancho */
 .ng-dato--toca { display: block; min-height: 44px; margin: -5px; padding: 4px; text-align: left; font: inherit; color: inherit; border: 1px solid var(--borde-boton); border-radius: var(--r-s); background: var(--tecla-2); box-shadow: var(--sombra-tecla-2); cursor: pointer; }
 .ng-dato--toca > .ng-dato__rotulo, .ng-dato--toca > .ng-dato__valor { display: block; }
 .ng-dato--toca:active { background: var(--tecla-2-baja); box-shadow: var(--sombra-oprimida); }
@@ -338,10 +338,42 @@ html.letra-grande .bi-botones { grid-template-columns: 1fr 1fr; }
 .bi-copia span { flex: 1 1 12em; }
 #vista .bi-copia .btn { width: auto; flex: none; margin: 0 0 0 auto; }
 
-/* Con la letra del teléfono muy grande, una cifra enorme pasa a dos renglones en vez de ensanchar la pantalla. */
-.cifra--xl, .capital__total, .capital__valor, .bento > .fila .cifra { white-space: normal; overflow-wrap: anywhere; }
+/* Con la letra muy grande, una cifra enorme pasa a dos renglones en vez de ensanchar la pantalla. Las de las tarjetas no: se achican solas. */
+.cifra--xl { white-space: normal; overflow-wrap: anywhere; }
 
 /* El negocio en el que se anota: sin el punto de estado y, si el nombre es largo, cortado. */
 .barra .n-negocio { display: inline-block; flex: 0 1 auto; min-width: 0; max-width: min(11rem, 42vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 34px; padding-block: 0; }
 .barra .n-negocio[hidden] { display: none; }
 .barra .n-negocio::before { display: none; }
+/* El título no se parte a media palabra: se acorta el nombre del negocio. */
+.barra .n-negocio ~ .barra__titulo { min-width: auto; overflow-wrap: break-word; font-size: 1.1rem; }
+
+/* ---------- Gráficos de gastos ---------- */
+.gr-titulo { font-size: 1rem; margin: 0 0 var(--e-2); }
+.gr-cols { position: relative; display: flex; gap: 6px; }
+.gr-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0; border: 0; background: none; color: var(--texto-2); font: inherit; font-size: var(--t-xs); cursor: pointer; }
+.gr-valor, .gr-mes { height: 18px; line-height: 18px; white-space: nowrap; text-align: center; }
+.gr-area { height: 100px; display: flex; align-items: flex-end; justify-content: center; }
+.gr-barra { flex: 0 1 32px; border-radius: 4px 4px 0 0; background: var(--ok); opacity: .4; }
+.gr-col--pasa .gr-barra { background: var(--peligro); }
+.gr-col--ya { color: var(--texto); font-weight: 700; }
+.gr-col--ya .gr-barra { opacity: 1; }
+.gr-limite { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--texto-3); pointer-events: none; }
+.gr-nota { margin: var(--e-2) 0 0; font-size: var(--t-xs); color: var(--texto-2); }
+.gr-dona { display: block; width: 190px; max-width: 100%; margin: 0 auto var(--e-2); }
+.gr-dona circle { fill: none; stroke-width: 7; }
+.gr-dona text { text-anchor: middle; fill: var(--texto); }
+.gr-dona__total { font-size: 5px; font-weight: 700; }
+.gr-dona__pie { font-size: 3px; fill: var(--texto-2); }
+.gr-leyenda { list-style: none; margin: 0; padding: 0; font-size: var(--t-xs); }
+.gr-leyenda li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.gr-nombre { flex: 1; min-width: 0; }
+.gr-pct { width: 3em; text-align: right; color: var(--texto-2); }
+.gr-punto { flex: none; width: 12px; height: 12px; border-radius: 3px; }
+.gr-c1 { stroke: #257de0; background: #257de0; }
+.gr-c2 { stroke: #f47230; background: #f47230; }
+.gr-c3 { stroke: #00b894; background: #00b894; }
+.gr-c4 { stroke: #f2a600; background: #f2a600; }
+.gr-c5 { stroke: #ee7fac; background: #ee7fac; }
+.gr-c6 { stroke: #008a17; background: #008a17; }
+.gr-cotros { stroke: #9aa1ad; background: #9aa1ad; }

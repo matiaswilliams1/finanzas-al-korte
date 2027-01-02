@@ -99,7 +99,7 @@ export function modulosEfectivos(ajustes) {
 }
 
 // Lo que se hace en un negocio. Con «solo vendo» se sigue cobrando lo que le deben, pero no se ofrece prestar.
-export const OFICIOS = [{ valor: 'ambos', texto: 'Presto y vendo' }, { valor: 'presta', texto: 'Solo presto' }, { valor: 'vende', texto: 'Solo vendo' }];
+export const OFICIOS = [{ valor: 'ambos', texto: 'Ambos' }, { valor: 'presta', texto: 'Solo presto' }, { valor: 'vende', texto: 'Solo vendo' }];
 export const modulosDe = (oficio) => ({ prestamos: oficio !== 'vende', compraventa: oficio !== 'presta' });
 export const prestaPlata = (ajustes) => ajustes?.modulos?.prestamos !== false; // solo se apaga si se escogió
 export const oficioDe = (ajustes) => (!prestaPlata(ajustes) ? 'vende' : modulosEfectivos(ajustes).has('compraventa') ? 'ambos' : 'presta');

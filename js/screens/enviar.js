@@ -15,6 +15,42 @@ import { guardarFotoProducto, comprimirImagen } from './fotos.js';
 const aBlob = (lienzo, tipo) => new Promise((ok, mal) => lienzo.toBlob((b) => (b ? ok(b) : mal(new Error('Sin imagen'))), tipo, 0.92));
 const sinTildes = (s) => String(s).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
 
+const tactil = () => matchMedia('(pointer: coarse)').matches;
+
+/** La imagen lista para mandar: se arma antes del toque porque el iPhone no espera. */
+export async function armarImagen(ref, clave, nombre = '', entrega = null) {
+  const r = recibo(store.datos(), ref, hoy());
+  const lienzo = await pintarRecibo(r, store.urlFoto, ref.entrega || entrega);
+  const jpg = await aBlob(lienzo, 'image/jpeg');
+  const archivo = new File([jpg], `${clave}-${sinTildes(nombre) || 'recibo'}.jpg`, { type: 'image/jpeg' });
+  const compartir = enAndroid || (tactil() && !!navigator.canShare?.({ files: [archivo] }));
+  const png = compartir ? null : await aBlob(lienzo, 'image/png'); // listo antes del toque
+  return { r, jpg, archivo, png, compartir };
+}
+
+/** Todo mensaje sale con su imagen. `true` si salió. Sin esperas antes de compartir: el navegador exige el toque. */
+export async function mandarImagen({ archivo, png, compartir }, texto, telefono) {
+  const bajar = async (que) => {
+    const r = await descargarArchivo(archivo.name, archivo, archivo.type);
+    if (r !== 'compartir') toast(r ? `${que}: la imagen quedó ${pedir ? 'guardada' : 'en Descargas'}. Adjúntala en el chat.` : `${que}. Toca otra vez.`, { tipo: 'error', duracion: 8000 });
+  };
+  try {
+    if (compartir) {
+      if (enAndroid) await pedir('compartir', { nombre: archivo.name, tipo: archivo.type, base64: await enBase64(archivo), texto, telefono: telefono || '' });
+      else await navigator.share({ files: [archivo], text: texto });
+      return true;
+    }
+    const chat = enlaceWhatsAppLibre(telefono, texto);
+    try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })]); }
+    catch { bajar('No se pudo copiar'); }
+    window.open(chat, '_blank', 'noopener');
+    return true;
+  } catch (e) {
+    if (e?.name !== 'AbortError') bajar('No se pudo compartir');
+    return false;
+  }
+}
+
 /** `armar()` da los mensajes [{ clave, titulo, texto, ref }]. Se vuelve a llamar al enviar: el saludo, «hoy» y «mañana» son los del envío. */
 export function abrirEnviar(clienteId, armar) {
   const mensajes = armar();
@@ -30,30 +66,28 @@ export function abrirEnviar(clienteId, armar) {
   const imprimiendo = (si) => document.body.classList.toggle('imprimiendo-recibo', si);
 
   const h = abrirHoja({
-    titulo: c ? `Enviarle a ${c.nombre}` : 'Enviar recibo',
+    titulo: c ? `Enviarle a ${c.nombre}` : m.ref.cotizacion ? 'Enviar cotización' : 'Enviar recibo',
     contenido: html`
       ${mensajes.length > 1 ? html`<div class="ev-opciones">${segmentado({ nombre: 'que', etiqueta: 'Qué mandarle', valor: m.clave, opciones: mensajes.map((x) => ({ valor: x.clave, texto: x.titulo })) })}</div>` : ''}
       ${sinCelular ? campoTexto({ nombre: 'celular', etiqueta: `Celular de ${nombreSaludo(c.nombre, c.trato)}`, tipo: 'tel', placeholder: '300 123 4567', ayuda: 'No lo tienes anotado. Escríbelo y queda guardado' }) : ''}
       <p class="texto-2" data-armando role="status"></p>
-      ${m.ref.entrega ? '' : html`<label class="btn btn--secundario btn--bloque ng-subir"><span data-entrega-rotulo>Tomar foto de la entrega</span><input type="file" accept="image/*" capture="environment" data-entrega aria-label="Tomar foto de la entrega"></label>`}
+      ${m.ref.entrega || m.ref.cotizacion ? '' : html`<label class="btn btn--secundario btn--bloque ng-subir"><span data-entrega-rotulo>Tomar foto de la entrega</span><input type="file" accept="image/*" capture="environment" data-entrega aria-label="Tomar foto de la entrega"></label>`}
       <img class="ev-img" data-img alt="" hidden>
       <div class="ev-foto" data-falta></div>
       <div data-imprimir>${boton('Imprimir o guardar PDF', { variante: 'texto', bloque: true })}</div>
       <div class="hoja__pie ev-pie">
         <p class="texto-2" data-ayuda></p>
-        <a class="btn btn--secundario" data-texto target="_blank" rel="noopener">Solo el texto</a>
         ${boton('Enviar imagen', { attrs: { 'data-principal': true, disabled: true } })}
       </div>`,
     alAbrir: (el, cerrar) => {
       const img = $('[data-img]', el), armando = $('[data-armando]', el), falta = $('[data-falta]', el), principal = $('[data-principal]', el), imprimir = $('[data-imprimir]', el);
-      const tactil = matchMedia('(pointer: coarse)').matches;
       const rotulo = (compartir) => {
         principal.textContent = !compartir ? 'Copiar imagen y abrir WhatsApp' : m.ref.entrega ? 'Enviar prueba de entrega' : entrega ? 'Enviar con la foto' : 'Enviar imagen';
         // A quién va, en grande: es lo último que se mira antes de salir a WhatsApp. El APK abre ese chat de una vez.
         const directo = compartir && enAndroid && !!telefono;
         montar($('[data-ayuda]', el), html`
           ${c ? html`<span class="ev-quien">${directo ? 'Se abre el chat de' : 'En WhatsApp escoge a'} <strong>${c.nombre}</strong>${telefono ? html`<span>${telefono}</span>` : ''}</span>` : 'En WhatsApp escoge el chat.'}
-          ${compartir ? (directo ? 'Si WhatsApp pide escoger, es ese.' : '') : `La imagen queda copiada: ${tactil ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`}`);
+          ${compartir ? (directo ? 'Si WhatsApp pide escoger, es ese.' : '') : `La imagen queda copiada: ${tactil() ? 'mantén presionado el chat y toca Pegar' : 'pégala en el chat con Ctrl + V'}.`}`);
       };
 
       // Sin `await`: el iPhone solo deja abrir WhatsApp o compartir en el mismo instante del toque.
@@ -68,25 +102,14 @@ export function abrirEnviar(clienteId, armar) {
         }
         return true;
       };
-      $('[data-texto]', el).addEventListener('click', (ev) => {
-        if (!tomarCelular()) { ev.preventDefault(); return; }
-        ev.currentTarget.href = enlaceWhatsAppLibre(telefono, texto());
-      });
-
       async function mostrar() {
         const mio = ++turno;
         liberar();
         img.hidden = true; img.removeAttribute('src'); falta.replaceChildren();
         imprimir.hidden = true; principal.disabled = true; armando.hidden = false; armando.textContent = 'Armando la imagen…';
-        rotulo(enAndroid || (tactil && !!navigator.canShare));
-        $('[data-texto]', el).href = enlaceWhatsAppLibre(telefono, texto());
+        rotulo(enAndroid || (tactil() && !!navigator.canShare));
         try {
-          const r = recibo(store.datos(), m.ref, hoy());
-          const lienzo = await pintarRecibo(r, store.urlFoto, m.ref.entrega || entrega);
-          const jpg = await aBlob(lienzo, 'image/jpeg');
-          const archivo = new File([jpg], `${m.clave}-${sinTildes(c?.nombre || '') || 'recibo'}.jpg`, { type: 'image/jpeg' });
-          const compartir = enAndroid || (tactil && !!navigator.canShare?.({ files: [archivo] }));
-          const png = compartir ? null : await aBlob(lienzo, 'image/png'); // listo antes del toque
+          const { r, jpg, archivo, png, compartir } = await armarImagen(m.ref, m.clave, c?.nombre, entrega);
           if (mio !== turno) return;
           listo = { archivo, png, compartir };
           url = URL.createObjectURL(jpg);
@@ -97,7 +120,7 @@ export function abrirEnviar(clienteId, armar) {
         } catch (e) {
           if (mio !== turno) return;
           console.warn('Recibo:', e?.message);
-          armando.textContent = 'No se pudo armar la imagen. Puedes mandar solo el texto.';
+          armando.textContent = 'No se pudo armar la imagen. Cierra y vuelve a intentarlo.';
         }
       }
 
@@ -127,26 +150,9 @@ export function abrirEnviar(clienteId, armar) {
 
       principal.addEventListener('click', async () => {
         if (!tomarCelular()) return;
-        const { archivo, png, compartir } = listo;
-        const bajar = async (que) => {
-          const r = await descargarArchivo(archivo.name, archivo, archivo.type);
-          if (r !== 'compartir') toast(r ? `${que}: la imagen quedó ${pedir ? 'guardada' : 'en Descargas'}. Adjúntala en el chat.` : `${que}. Toca otra vez o usa «Solo el texto».`, { tipo: 'error', duracion: 8000 });
-        };
         principal.disabled = true;
-        try {
-          if (compartir) {
-            if (enAndroid) await pedir('compartir', { nombre: archivo.name, tipo: archivo.type, base64: await enBase64(archivo), texto: texto(), telefono: telefono || '' });
-            else await navigator.share({ files: [archivo], text: texto() }); // sin esperas antes: el navegador exige el toque
-            cerrar();
-          } else {
-            const chat = enlaceWhatsAppLibre(telefono, texto());
-            try { await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': png })]); }
-            catch { bajar('No se pudo copiar'); }
-            window.open(chat, '_blank', 'noopener');
-          }
-        } catch (e) {
-          if (e?.name !== 'AbortError') bajar('No se pudo compartir');
-        }
+        const { compartir } = listo;
+        if (await mandarImagen(listo, texto(), telefono) && compartir) cerrar();
         principal.disabled = !listo;
       });
 

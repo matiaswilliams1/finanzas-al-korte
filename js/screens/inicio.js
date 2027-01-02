@@ -20,6 +20,9 @@ import { guardarCopia, diasSinGuardar, subirAGoogle } from './copia.js';
 import { abrirFormPrestamo } from './prestamo-form.js';
 import { abrirAbono, noPago, abrirPromesa } from './prestamo-acciones.js';
 import { avisoPasos, faltaLoBasico, instalar } from './pasos.js';
+import { avisoFijos } from './fijos.js';
+import { abrirRonda, enviadosHoy } from './ronda.js';
+import { paraRonda, diaDeTodos } from '../core/mensajes.js';
 import { abrirOrdenarRuta } from './ruta.js';
 
 const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -96,7 +99,7 @@ export function fraseDelDia(datos, cobros, hoyF) {
   const valor = faltan.reduce((s, c) => s + c.valor, 0);
   const entro = abonosDeHoy(datos, hoyF);
   const a = `${$p(valor)} a ${faltan.length} ${faltan.length === 1 ? 'persona' : 'personas'}`;
-  if (faltan.length) return entro > 0 ? `Hoy te abonaron ${$p(entro)}. Te falta cobrar ${a}` : `Hoy te toca cobrar ${a}`;
+  if (faltan.length) return entro > 0 ? `Hoy te abonaron ${$p(entro)}. Te falta cobrar ${a}` : `Hoy cobras ${a}`;
   return entro > 0 ? `¡Listo lo de hoy! Te abonaron ${$p(entro)}` : 'Hoy no te queda nadie por cobrar';
 }
 
@@ -112,11 +115,14 @@ export function ordenDeCobro(filas, rutaOrden, atendidos = new Set()) {
   return ordenarPorRuta(filas, rutaOrden, (f) => f.p.clienteId, () => '').sort((a, b) => grupo(a) - grupo(b));
 }
 
+// Los que deben, en el orden de la ruta, con lo que toca cobrarles hoy.
+const filasDeCobro = (d, h) => ordenDeCobro(quienMeDebe(d, h).personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })), d.ajustes.rutaOrden, atendidosHoy(d, h));
+
 function tarjetaCapital(d, h) {
   const { total, filas } = filasCapital(d, h);
   const fila = ({ cuenta, nombre, valor, mercancia }) => {
     const falta = cuenta?.saldoPorPoner && valor <= 0;
-    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono(mercancia ? 'caja' : 'clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre}</span><span class="capital__valor" style="--letras:${(falta ? 'Falta poner ›' : $p(valor)).length}">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
+    const dentro = html`<span class="fila__avatar" aria-hidden="true">${cuenta ? avatarCuenta(cuenta) : icono(mercancia ? 'caja' : 'clientes', { tam: 20 })}</span><span class="capital__nombre">${nombre.replace(' general', '')}</span><span class="capital__valor" style="--letras:${(falta ? 'Falta poner ›' : $p(valor)).length}">${falta ? 'Falta poner ›' : $p(valor)}</span>`;
     if (mercancia) return html`<a class="capital__fila" href="#/inventario">${dentro}</a>`;
     return cuenta ? html`<a class="capital__fila" href="#/cuenta?id=${encodeURIComponent(cuenta.id)}">${dentro}</a>` : html`<button type="button" class="capital__fila" data-accion="cartera">${dentro}</button>`;
   };
@@ -206,16 +212,19 @@ registrarPantalla('inicio', {
     } else {
       const q = quienMeDebe(d, h);
       const n = q.personas.length;
-      const filas = ordenDeCobro(q.personas.map((p) => ({ p, cobro: cobroDeHoy(d, p, h) })), d.ajustes.rutaOrden, atendidosHoy(d, h));
+      const filas = filasDeCobro(d, h);
+      const porEscribir = paraRonda(filas, diaDeTodos(h), enviadosHoy()).length;
       const basico = faltaLoBasico();
       const deben = new Set(q.personas.map((p) => p.clienteId));
       const sinDeuda = d.clientes.filter((c) => !deben.has(c.id)).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
       montar(cont, html`<div class="pila bi-inicio">
         <div class="pila bi-lado">
           ${avisoCopia()}
+          ${avisoFijos(d, h)}
           ${basico ? avisoPasos() : ''}
           ${tarjetaCapital(d, h)}
           ${n ? html`<p class="bi-frase">${fraseDelDia(d, filas.map((f) => f.cobro), h)}</p>` : ''}
+          ${n ? boton(porEscribir ? `Enviar cobros (${porEscribir})` : 'Enviar cobros', { variante: porEscribir ? 'primario' : 'secundario', bloque: true, attrs: { 'data-accion': 'ronda' } }) : ''}
           <a class="btn btn--texto bi-movs" href="#/movimientos">Ver movimientos</a>
         </div>
         <section class="pila pila--chica" data-cartera>
@@ -280,6 +289,7 @@ registrarPantalla('inicio', {
         }
         else if (a === 'promesa') await abrirPromesa(el.dataset.ids.split(' '));
         else if (a === 'ruta') await abrirOrdenarRuta();
+        else if (a === 'ronda') abrirRonda(() => filasDeCobro(store.datos(), hoy()));
         else if (a === 'copia') { if (await guardarCopia()) repintar(); }
         else if (a === 'google') await subirAGoogle();
         else if (a === 'instalar') await instalar();
